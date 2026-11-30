@@ -22,6 +22,10 @@ let
         os = "nixos";
         alwaysOn = true;
         address = "10.0.0.2";
+        mute = [
+          "DiskAlmostFull"
+          "DiskFillingFast"
+        ];
       };
       n3 = {
         os = "darwin";
@@ -191,12 +195,23 @@ let
     ];
   };
   refused = lib.subtractLists (failed fleet) (failed twice);
+  misspelt = fleet // {
+    machines = fleet.machines // {
+      n1 = fleet.machines.n1 // {
+        mute = [ "DiskFull" ];
+      };
+    };
+  };
+  muted = (evaluate misspelt).services.phoebe.fleet.machines.n1.mute;
   registry =
     assert lib.assertMsg (
       refused == [
         "phoebe: services.phoebe.fleet.services lists sync on n2 2 times, but a machine runs at most one service of each name."
       ]
     ) "a service registered twice on one machine fails ${toJSON refused}";
+    assert lib.assertMsg (
+      !(builtins.tryEval (builtins.deepSeq muted muted)).success
+    ) "an unknown alert in mute evaluates";
     "the registry's assertions hold";
 
   # promtool refuses two jobs of one name, so each service's job is its own
@@ -264,6 +279,11 @@ let
     job = "node";
     inherit machine;
     instance = "${fleet.machines.${machine}.address}:9100";
+  };
+  filesystem = {
+    device = "/dev/sda1";
+    fstype = "ext4";
+    mountpoint = "/";
   };
   probe = service: machine: kind: target: prober: {
     job = "probe";
@@ -526,6 +546,41 @@ let
               ];
             }
           ];
+      }
+      {
+        interval = "1m";
+        input_series =
+          let
+            disk = machine: node machine // filesystem;
+          in
+          lib.concatMap
+            (machine: [
+              (series "up" (node machine) "1x20")
+              (series "node_filesystem_avail_bytes" (disk machine) "5x20")
+              (series "node_filesystem_size_bytes" (disk machine) "100x20")
+              (series "node_filesystem_readonly" (disk machine) "0x20")
+            ])
+            [
+              "n1"
+              "n2"
+            ];
+        alert_rule_test = [
+          {
+            eval_time = "16m";
+            alertname = "DiskAlmostFull";
+            exp_alerts = [
+              {
+                exp_labels =
+                  node "n1"
+                  // filesystem
+                  // {
+                    severity = "page";
+                  };
+                exp_annotations.summary = "/ on n1 is 5% free";
+              }
+            ];
+          }
+        ];
       }
       {
         # LogsBacklog tells once a buffer for a node is more than half full
