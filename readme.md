@@ -39,6 +39,10 @@ services.phoebe = {
       oracle-1 = { os = "nixos"; alwaysOn = true; address = "100.64.0.1"; };
       altar = { os = "darwin"; alwaysOn = true; address = "100.64.0.2"; };
       desktop = { os = "nixos"; alwaysOn = false; address = "100.64.0.3"; };
+      lab = {
+        os = "nixos"; alwaysOn = true; address = "100.64.0.4";
+        mute = [ "DiskAlmostFull" "DiskFillingFast" ];
+      };
       # ...
     };
     services = [
@@ -72,6 +76,10 @@ services.phoebe.textfileDirectories = [ "/var/lib/backup/metrics" ];
 - **`machines`** is every machine, nodes included. `address` is its tailnet
   IPv4 address, which every other machine uses to reach it. `alwaysOn = false`
   is for desktops: they show up as off, and never page for it.
+- **`mute`** lists alerts, by name, that never fire for that machine. the
+  machine is cut out of the alert's rule itself, so the alert is absent
+  from pushes and from the app, its timeline included. a name phoebe has no
+  alert for fails evaluation.
 - **`services`** is every service worth watching. a service is its `machine`
   and its `name` together, so norn can run on both oracles under one name,
   each its own service with its own alerts. one machine running two services
@@ -171,6 +179,9 @@ only shows up in the app.
 | `DiskFillingFast` | info | a filesystem under 25% free will be full within a day, at the last 6 hours' rate |
 | `NodeUnhealthy` | page | a node's prometheus, loki, alertmanager or blackbox exporter is down for 5 minutes while its machine is up |
 | `LogsBacklog` | info | a machine's buffer for one node is over half full for 15 minutes |
+
+a machine's `mute` turns any of these off for that machine alone: the rule
+skips it, so the alert never fires there.
 
 an alert about a service labels it with the service's `name` as `service`
 beside its `machine`, and its summary names both: "norn on oracle-2 is
@@ -644,6 +655,7 @@ can't quietly fall behind the types.
 │   ├── darwin-check.nix  # the nix-darwin module's daemons, evaluated on macos
 │   └── modules/
 │       ├── common.nix    # services.phoebe and the registry, for both platforms
+│       ├── alerts.nix    # the name of every alert, which mute takes
 │       ├── config.nix    # every program's configuration, generated from the registry
 │       ├── nixos.nix     # nixpkgs' services and the firewall
 │       ├── darwin.nix    # the launchd daemons
