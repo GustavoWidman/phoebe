@@ -205,12 +205,25 @@ let
   writable = "node_filesystem_readonly{${filesystems}} == 0";
   free = "node_filesystem_avail_bytes{${filesystems}} / node_filesystem_size_bytes{${filesystems}}";
 
-  rule = alert: severity: expr: duration: summary: {
-    inherit alert expr;
-    "for" = duration;
-    labels.severity = severity;
-    annotations.summary = summary;
-  };
+  mutedOn = alert: attrNames (filterAttrs (_: machine: lib.elem alert machine.mute) machines);
+  rule =
+    alert: severity: expr: duration: summary:
+    let
+      muted = mutedOn alert;
+    in
+    lib.throwIfNot (lib.elem alert (import ./alerts.nix))
+      "phoebe: the alert ${alert} is missing from nix/modules/alerts.nix"
+      {
+        inherit alert;
+        expr =
+          if muted == [ ] then
+            expr
+          else
+            ''(${expr}) unless on(machine) up{job="node", machine=~"${oneOf muted}"}'';
+        "for" = duration;
+        labels.severity = severity;
+        annotations.summary = summary;
+      };
 
   rules.groups = [
     {

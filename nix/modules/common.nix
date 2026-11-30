@@ -37,6 +37,19 @@ let
           alone.
         '';
       };
+      mute = mkOption {
+        type = types.listOf (types.enum (import ./alerts.nix));
+        default = [ ];
+        example = [
+          "DiskAlmostFull"
+          "DiskFillingFast"
+        ];
+        description = ''
+          Alerts that never fire for this machine. A muted alert is left out of
+          Prometheus's rules for it, so it neither notifies nor shows up in the
+          app.
+        '';
+      };
     };
   };
 

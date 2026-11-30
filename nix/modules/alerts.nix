@@ -1,0 +1,11 @@
+[
+  "MachineDown"
+  "UnitFailed"
+  "ServiceStale"
+  "ServiceUnreachable"
+  "CertExpiring"
+  "DiskAlmostFull"
+  "DiskFillingFast"
+  "NodeUnhealthy"
+  "LogsBacklog"
+]
