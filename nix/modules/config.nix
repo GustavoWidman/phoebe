@@ -409,6 +409,7 @@ let
       }
     ];
     frontend.address = "127.0.0.1";
+    ingester.wal.disk_full_threshold = cfg.node.logsDiskLimit;
     compactor = {
       working_directory = "${dirs.loki}/compactor";
       retention_enabled = true;
