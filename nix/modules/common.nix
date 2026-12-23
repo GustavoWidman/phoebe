@@ -259,6 +259,19 @@ in
       };
     };
 
+    node.logsDiskLimit = mkOption {
+      type = types.numbers.between 0 1;
+      default = 0.9;
+      example = 0.99;
+      description = ''
+        How full the disk under a node's Loki may be, as a fraction of it,
+        before Loki refuses new logs. Every machine then holds that node's
+        logs in its buffer until there is room again, and a Vector that is
+        stopped meanwhile first spends a minute trying to deliver them. 0
+        takes logs until the disk is full.
+      '';
+    };
+
     textfileDirectories = mkOption {
       type = types.listOf types.str;
       default = [ ];
