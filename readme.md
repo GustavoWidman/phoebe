@@ -137,7 +137,9 @@ every node also runs:
   `node.retention.metrics` (90 days).
 - **loki**, keeping logs for `node.retention.logs` (30 days). every machine
   pushes as one tenant, so its limits (16 MB/s, bursts of 32, 20,000 active
-  streams) are the whole fleet's.
+  streams) are the whole fleet's. it refuses logs while its disk is more
+  than `node.logsDiskLimit` full (0.9), and the machines' buffers hold them
+  until there is room again.
 - **alertmanager**, in one gossip cluster with the other nodes. every
   prometheus sends its alerts to every alertmanager, and the cluster makes
   sure each notification goes out from one of them only.
