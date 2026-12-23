@@ -53,6 +53,16 @@ in
           settings = generated.vector;
         };
 
+        # vector sends what it still holds while it stops, and waits a minute
+        # for a loki it can't reach. units stop in the reverse of the order they
+        # start in, so it goes before the loki here, and before whatever takes
+        # this machine's address with it: the tailnet, or a static address.
+        # a unit that a machine doesn't have changes nothing.
+        systemd.services.vector.after = lib.optional isNode "loki.service" ++ [
+          "tailscaled.service"
+          "network-addresses-${cfg.interface}.service"
+        ];
+
         networking.firewall.interfaces.${cfg.interface}.allowedTCPPorts = [
           ports.node
           ports.vector
