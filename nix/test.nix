@@ -482,8 +482,17 @@ in
         node1.systemctl("start loki.service")
         node1.wait_until_succeeds("pgrep -u phoebe-web -f 'cloudflared tunnel'", timeout=60)
 
+    with subtest("a node that shuts down does not wait for its own loki"):
+        # with lines coming in all the time, vector never stops with nothing left to send
+        node2.succeed("systemd-run -E PATH sh -c 'while :; do seq 20 | systemd-cat; sleep 0.1; done'")
+        time.sleep(10)
+        started = time.monotonic()
+        node2.shutdown()
+        took = time.monotonic() - started
+        node1.log(f"node2 shut down in {took:.1f}s")
+        assert took < 45, f"node2 took {took:.0f}s to shut down"
+
     with subtest("with one node off, the other fires MachineDown for it"):
-        node2.crash()
         prometheus(
             node1,
             'ALERTS{alertname="MachineDown", alertstate="firing"}',
