@@ -99,6 +99,7 @@ pub fn plain(line: &str) -> Cow<'_, str> {
     }
     let mut text = String::with_capacity(line.len());
     let mut chars = line.chars().peekable();
+    let mut closes = true;
     while let Some(c) = chars.next() {
         match (c, chars.peek()) {
             ('\r', _) => {}
@@ -107,12 +108,20 @@ pub fn plain(line: &str) -> Cow<'_, str> {
                 chars.next();
                 chars.by_ref().find(|c| ('@'..='~').contains(c));
             }
-            // a title or a link, up to a bell or `ESC \`
-            ('\u{1b}', Some(']')) => {
-                while let Some(c) = chars.next() {
-                    if c == '\u{7}' || (c == '\u{1b}' && chars.next_if_eq(&'\\').is_some()) {
-                        break;
+            // a title or a link, up to a bell or `ESC \`. one that is never
+            // closed may be all of the line
+            ('\u{1b}', Some(']')) if closes => {
+                let mut code = chars.clone();
+                closes = loop {
+                    match code.next() {
+                        Some('\u{7}') => break true,
+                        Some('\u{1b}') if code.next_if_eq(&'\\').is_some() => break true,
+                        Some(_) => {}
+                        None => break false,
                     }
+                };
+                if closes {
+                    chars = code;
                 }
             }
             ('\u{1b}', Some('(' | ')')) => {
