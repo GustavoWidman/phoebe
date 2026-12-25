@@ -290,6 +290,9 @@
 		}
 	}
 	@media (max-width: 760px) {
+		.story {
+			min-height: 200px;
+		}
 		li {
 			min-height: 36px;
 			font-size: 15px;

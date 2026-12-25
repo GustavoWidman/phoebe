@@ -24,7 +24,8 @@
 </script>
 
 {#if !history.told}
-	<!-- nothing yet, rather than a list that fills in as its parts arrive -->
+	<!-- room for it, rather than a list that fills in as its parts arrive -->
+	<div class="room" style:--rows={most}></div>
 {:else if list.length}
 	<ul>
 		{#each shown as m, i (m.key)}
@@ -104,6 +105,9 @@
 		}
 	}
 	@media (max-width: 760px) {
+		.room {
+			height: calc(var(--rows) * 52px);
+		}
 		button {
 			min-height: 52px;
 			font-size: 15px;
