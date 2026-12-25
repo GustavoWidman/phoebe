@@ -9,10 +9,13 @@ test('the app shell opens without the network', async ({ page, context, fleet: _
 	await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
 	await context.setOffline(true);
 	await page.reload();
-	await expect(page.locator('.wm')).toContainText('phoebe');
-	await expect(page.getByText('Waiting for a node to answer')).toBeVisible();
+	// the fleet as it was last seen, under a clock that says nobody answers
+	await expect(page.locator('[data-machine="oracle-1"]')).toBeVisible();
+	await expect(page.getByRole('region', { name: 'Time' })).toContainText('No answer for', {
+		timeout: 20_000
+	});
 	await context.setOffline(false);
-	await expect(page.getByRole('heading', { level: 1 })).toHaveText('2 things need you.', {
+	await expect(page.getByRole('region', { name: 'Time' })).toContainText('Now', {
 		timeout: 20_000
 	});
 });

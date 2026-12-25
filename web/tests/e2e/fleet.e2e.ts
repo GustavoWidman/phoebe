@@ -1,60 +1,81 @@
 import { CLEAR, expect, test } from './fleet.ts';
 
-test('while things fire, the fleet counts them and gives each its severity band', async ({
+test('while things are wrong, the fleet counts them and lists the gravest first', async ({
 	page,
 	fleet
 }) => {
 	const ids = await fleet.alerts();
 	await page.goto('/');
-	await expect(page.getByRole('heading', { level: 1 })).toHaveText('2 things need you.');
-	const page_ = page.locator(`.band[data-alert="${ids.UnitFailed}"]`);
-	const info = page.locator(`.band[data-alert="${ids.CertExpiring}"]`);
-	// a page alert takes the critical treatment, an info alert the warning one
-	await expect(page_).toHaveClass(/\bsev\b/);
-	await expect(page_).not.toHaveClass(/sev-warn/);
-	await expect(page_.locator('.sk')).toContainText('Firing · page · UnitFailed');
-	await expect(page_.locator('.dot.pulse')).toHaveCount(1);
-	await expect(info).toHaveClass(/sev-warn/);
-	await expect(info.locator('.sk')).toContainText('Firing · info · CertExpiring');
-	await expect(info.locator('.dot.pulse')).toHaveCount(0);
-	await expect(page.getByText('lab can’t reach portfolio', { exact: false })).toBeVisible();
+	await expect(page.getByRole('heading', { level: 1 })).toHaveText('3 things are wrong');
+	const wrong = page.getByRole('main').getByRole('listitem').getByRole('link');
+	await expect(wrong.nth(0)).toHaveAccessibleName(
+		/^not working lavalink\.service failed oracle-1 \d+m$/
+	);
+	await expect(wrong.nth(0)).toHaveAttribute('href', `/alerts/${ids.UnitFailed}`);
+	await expect(wrong.nth(1)).toHaveAccessibleName(/^worth a look lab cannot reach portfolio/);
+	await expect(wrong.nth(2)).toHaveAttribute('href', `/alerts/${ids.CertExpiring}`);
+	await expect(page).toHaveTitle('(2) phoebe');
+	await expect(page.getByRole('navigation', { name: 'Main' })).toContainText('Alerts');
 });
 
-test('machines show their vitals, and a desktop rests rather than fails', async ({
+test('each machine shows its dials, and one that rests is not one that failed', async ({
 	page,
 	fleet: _
 }) => {
 	await page.goto('/');
-	const oracle = page.locator('[data-machine="oracle-1"]').first();
-	await expect(oracle).toContainText('oracle-1');
-	await expect(oracle).toContainText(/1 failed|lavalink\.service failed/);
-	const laptop = page.locator('[data-machine="laptop-mac"]').first();
-	await expect(laptop).toContainText('resting since 13:05');
-	await expect(laptop.locator('.dot')).toHaveAttribute('data-s', 'asleep');
+	const oracle = page.locator('[data-machine="oracle-1"]');
+	await expect(oracle).toHaveAttribute('data-kind', 'up');
+	for (const dial of ['CPU', 'Memory', 'Disk'])
+		await expect(oracle.getByRole('img', { name: new RegExp(`^${dial} \\d+%$`) })).toBeVisible();
+	await expect(oracle).toContainText('Up 23d');
+	await expect(page.getByRole('link', { name: /laptop-mac Resting for 2h/ })).toBeVisible();
 });
 
-test('services show which nodes reach them', async ({ page, fleet: _ }) => {
+test('the machines show as dials, tracks or a table, as the reader left them', async ({
+	page,
+	fleet: _
+}) => {
 	await page.goto('/');
-	const portfolio = page.locator('[data-service="oracle-2/portfolio"]').first();
-	await expect(portfolio.locator('.dot').first()).toHaveAttribute('data-s', 'warn');
-	// the phone counts the nodes that reach it, the desktop table names the one that times out
-	await expect(portfolio).toContainText(/3 of 4 nodes reach it|timeout/);
+	const as = page.getByRole('radiogroup', { name: 'Show machines as' });
+	await as.getByRole('radio', { name: 'Table' }).click();
+	await expect(page.getByRole('main').getByRole('table')).toContainText('laptop-mac');
+	await as.getByRole('radio', { name: 'Tracks' }).click();
+	await page
+		.getByRole('radiogroup', { name: 'Measure' })
+		.getByRole('radio', { name: 'Disk' })
+		.click();
+	await expect(page.getByRole('img', { name: 'Disk of oracle-1' })).toBeVisible();
+	await page.reload();
+	await expect(as.getByRole('radio', { name: 'Tracks' })).toBeChecked();
+	await expect(page.getByRole('img', { name: 'Disk of oracle-1' })).toBeVisible();
 });
 
-test('all clear, the fleet is calm', async ({ page, fleet }) => {
-	await fleet.seek(CLEAR);
+test('a service one node cannot reach is worth a look, and one name on two machines is two services', async ({
+	page,
+	fleet: _
+}) => {
 	await page.goto('/');
-	await expect(page.getByRole('heading', { level: 1 })).toHaveText('Fleet');
-	await expect(page.locator('.tb .st')).toContainText(
-		'All clear · 4 of 4 nodes up · 1 desktop resting'
+	await expect(page.locator('[data-service="oracle-2/portfolio"]')).toHaveAttribute(
+		'data-health',
+		'warn'
 	);
-	await expect(page.locator('.band')).toHaveCount(0);
+	const derp = page.locator('[data-service$="/derp"]');
+	await expect(derp).toHaveCount(2);
+	await derp.nth(1).getByRole('link').click();
+	await expect(page).toHaveURL('/machines/oracle-2/services/derp');
+	await expect(page.getByRole('heading', { level: 1 })).toHaveText('derp');
+	await page.goto('/services/derp');
+	await expect(page).toHaveURL('/');
 });
 
-test('a firing alert that resolves leaves the bands live', async ({ page, fleet }) => {
+test('what ends while the fleet is open leaves by itself', async ({ page, fleet }) => {
 	await page.goto('/');
-	await expect(page.locator('.bands .band')).toHaveCount(2);
+	await expect(page.getByRole('heading', { level: 1 })).toHaveText('3 things are wrong');
 	await fleet.seek(CLEAR);
-	await expect(page.locator('.bands .band')).toHaveCount(0, { timeout: 20_000 });
-	await expect(page.getByRole('heading', { level: 1 })).toHaveText('Fleet');
+	await expect(page.getByRole('heading', { level: 1 })).toHaveText('Everything is up', {
+		timeout: 20_000
+	});
+	await expect(page.getByText('5 machines and 19 services')).toBeVisible();
+	await expect(page).toHaveTitle('phoebe');
+	await expect(page.locator('[data-machine="laptop-mac"]')).toHaveAttribute('data-kind', 'up');
 });

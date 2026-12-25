@@ -17,7 +17,7 @@ async function installed(page: Page, base: string) {
 	await page.context().grantPermissions(['notifications'], { origin: base });
 	await page.goto('/');
 	await page.evaluate(() => navigator.serviceWorker.ready.then(() => undefined));
-	await expect(page.getByRole('heading', { level: 1 })).toHaveText('2 things need you.');
+	await expect(page.getByRole('heading', { level: 1 })).toHaveText('3 things are wrong');
 }
 
 /** delivers `data` to the service worker as the push service would */
@@ -99,8 +99,8 @@ test('a tap opens the alert in the window already open', async ({ page, fleet })
 			sw.dispatchEvent(new NotificationEvent('notificationclick', { notification }));
 		} catch {}
 	});
-	await expect(page).toHaveURL(`${fleet.base}/alerts/${ids.UnitFailed}`);
-	await expect(page.locator('header.hero h1')).toHaveText('lavalink.service failed');
+	await expect(page).toHaveURL(new RegExp(`^${fleet.base}/alerts/${ids.UnitFailed}`));
+	await expect(page.getByRole('heading', { level: 1 })).toHaveText('lavalink.service failed');
 	expect(await shown(page)).toHaveLength(0);
 	expect(page.context().pages()).toHaveLength(1);
 });
