@@ -2,8 +2,8 @@
  * The lines one filter shows, newest first: pages of `/api/logs` going back, and on top of them
  * what `/api/logs/tail` brings or, at a moment in the past, the lines written after it. They are
  * joined so that nothing is missing or shown twice. Lines that arrive while the reader is down
- * the list are held back, so what they read stays where it is. A new filter's lines replace the
- * last one's only once they are here.
+ * the list are held back, so what they read stays where it is. The last filter's lines stay until
+ * the new one is answered, or fails to be.
  */
 import { get, Refused } from '#lib/data/http.ts';
 import { stream } from '#lib/data/stream.ts';
@@ -36,6 +36,8 @@ export class Feed {
 	status = $state<Status>('asking');
 	/** why the last page failed */
 	why = $state<string | null>(null);
+	/** the server cannot read the filter, however often it is asked */
+	refused = $state(false);
 	/** how far back the lines go */
 	searchedTo = $state<Ms | null>(null);
 	/** the first page takes long enough to mention */
@@ -97,6 +99,7 @@ export class Feed {
 		this.slow = false;
 		this.#wait = setTimeout(() => (this.slow = this.status === 'asking'), SLOW);
 		this.why = null;
+		this.refused = false;
 		// how far back the last filter's lines go says nothing of this one's
 		this.#before = null;
 		this.#wanted = Math.min(this.page, 80);
@@ -121,12 +124,11 @@ export class Feed {
 				},
 				(e) => {
 					if (abort.signal.aborted) return;
-					if (!this.#failed(e, ask, abort)) {
-						// a search that cannot be read has no lines
-						this.lines = [];
-						this.held = [];
-						this.answers = f;
-					}
+					this.#failed(e, ask, abort);
+					// the last filter's lines would pass for this one's
+					this.lines = [];
+					this.held = [];
+					this.answers = null;
 				}
 			);
 		};
@@ -134,14 +136,13 @@ export class Feed {
 	}
 
 	/** says why there was no answer and asks again in a while, unless it would be refused again */
-	#failed(e: unknown, again: () => void, abort: AbortController): boolean {
+	#failed(e: unknown, again: () => void, abort: AbortController) {
 		if (e instanceof ParseError) console.warn(`phoebe: ${e.message}`);
 		this.why = e instanceof Refused ? e.message : 'No node answered';
 		this.status = 'failed';
 		this.slow = false;
-		if (e instanceof Refused && e.status < 500) return false;
-		setTimeout(() => abort.signal.aborted || again(), RETRY);
-		return true;
+		this.refused = e instanceof Refused && e.status < 500;
+		if (!this.refused) setTimeout(() => abort.signal.aborted || again(), RETRY);
 	}
 
 	/** what a page says about the pages after it */

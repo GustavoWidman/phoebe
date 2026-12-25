@@ -110,7 +110,7 @@
 	});
 	const none = $derived(!feed.lines.length && (feed.status === 'end' || feed.status === 'failed'));
 	/** a search the server cannot read, which is the reader's to mend */
-	const wrong = $derived(feed.status === 'failed' && !!filter.q && !feed.lines.length);
+	const wrong = $derived(feed.refused && !!filter.q && !feed.lines.length);
 
 	const follow = $derived(time.past === null && !paused);
 	function setFollow(on: boolean) {
