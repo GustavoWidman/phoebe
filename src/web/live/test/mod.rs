@@ -4,6 +4,7 @@
 mod answers;
 mod heartbeat;
 mod hook;
+mod logs;
 mod read;
 mod record;
 mod registry;
