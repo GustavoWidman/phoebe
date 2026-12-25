@@ -4,6 +4,7 @@
  * machine, service and alert stays the same object until something about it changes, so a
  * screen draws again only what did.
  */
+import { lookForNewer } from '#lib/newer.ts';
 import { SCHEMA, parseStreamEvent } from '#lib/wire/parse.ts';
 import type {
 	Alert,
@@ -97,7 +98,7 @@ export class Fleet {
 	#apply(e: StreamEvent) {
 		switch (e.kind) {
 			case 'fleet':
-				if (e.schema !== SCHEMA) return;
+				if (e.schema !== SCHEMA) return lookForNewer();
 				this.#take(e);
 				this.#hear(e.pulse.at);
 				return;

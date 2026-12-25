@@ -1,7 +1,9 @@
 /**
  * Keeps phoebe opening without the network. Each build precaches itself under its own cache and
  * serves every navigation from the cached shell, so a launch never waits on a node; `/api` is
- * left to the network. A new build installs in the background and takes over at the next launch.
+ * left to the network. A new build installs in the background and takes over at the next launch,
+ * or as soon as nobody looks at the app. One that speaks another contract with the server takes
+ * over at once, since the build before it cannot read what the server says any more.
  *
  * It also shows phoebe's notifications where the browser does not show them by itself, and a
  * tap on one opens the alert it names, in the window already open if there is one.
@@ -17,21 +19,53 @@ const sw = self as unknown as ServiceWorkerGlobalScope;
 const BUILD = '__PHOEBE_BUILD__';
 const FILES: string[] = JSON.parse('__PHOEBE_FILES__');
 
-const CACHE = `phoebe-${BUILD}`;
+/** what every cache of a build that speaks this build's contract begins with */
+const SPEAKS = `phoebe-__PHOEBE_SCHEMA__-`;
+const CACHE = SPEAKS + BUILD;
 const SHELL = '/';
 const PRECACHE = [SHELL, ...FILES];
 const precached = new Set(PRECACHE);
 
 sw.addEventListener('install', (event) => {
 	event.waitUntil(
-		caches.open(CACHE).then((cache) => cache.addAll(precacheRequests(PRECACHE, sw.location.origin)))
+		(async () => {
+			const cache = await caches.open(CACHE);
+			await cache.addAll(precacheRequests(PRECACHE, sw.location.origin));
+			if ((await earlier()).some(foreign)) await sw.skipWaiting();
+		})()
+	);
+});
+
+/** the caches of the builds before this one */
+const earlier = async () =>
+	(await caches.keys()).filter((key) => key.startsWith('phoebe-') && key !== CACHE);
+const foreign = (key: string) => !key.startsWith(SPEAKS);
+
+/** told by the app to take over, which it says as it leaves the screen */
+let told = false;
+sw.addEventListener('message', (event) => {
+	if ((event.data as { kind?: unknown } | null)?.kind !== 'take over') return;
+	event.waitUntil(
+		(async () => {
+			const windows = await sw.clients.matchAll({ type: 'window', includeUncontrolled: true });
+			if (windows.some((w) => w.visibilityState === 'visible')) return;
+			told = true;
+			await sw.skipWaiting();
+		})()
 	);
 });
 
 sw.addEventListener('activate', (event) => {
-	const old = (key: string) => key.startsWith('phoebe-') && key !== CACHE;
 	event.waitUntil(
-		caches.keys().then((keys) => Promise.all(keys.filter(old).map((k) => caches.delete(k))))
+		(async () => {
+			const old = await earlier();
+			await Promise.all(old.map((key) => caches.delete(key)));
+			if (!told && !old.some(foreign)) return;
+			await sw.clients.claim();
+			const windows = await sw.clients.matchAll({ type: 'window' });
+			// not waited for: a page asks this worker for itself, which answers once it is active
+			for (const w of windows) w.navigate(w.url).catch(() => {});
+		})()
 	);
 });
 
