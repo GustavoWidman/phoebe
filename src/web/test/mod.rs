@@ -1,4 +1,5 @@
 mod access;
+mod compression;
 mod connector;
 mod contract;
 mod feed;

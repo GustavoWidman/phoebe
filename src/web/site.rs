@@ -23,7 +23,10 @@ use axum::{
 use futures_util::{Stream, StreamExt, stream::BoxStream};
 use log::warn;
 use serde::Serialize;
-use tower_http::services::{ServeDir, ServeFile};
+use tower_http::{
+    compression::CompressionLayer,
+    services::{ServeDir, ServeFile},
+};
 
 use super::{
     feed::Frame,
@@ -84,7 +87,9 @@ pub fn router(source: Source, settings: Settings) -> Router {
         .route("/alerts", get(alerts))
         .route("/alerts/{id}", get(alert))
         .route("/push", get(push))
-        .fallback(|_: Signed| async { StatusCode::NOT_FOUND });
+        .fallback(|_: Signed| async { StatusCode::NOT_FOUND })
+        // which leaves the event streams as they are
+        .layer(CompressionLayer::new());
     let mut router = Router::new().nest("/api", api).with_state(app);
     if let Some(web_dir) = &settings.web_dir {
         router = router.merge(web(web_dir));
