@@ -30,9 +30,7 @@ export function incidents(alerts: readonly Alert[], now: Ms): Incident[] {
 	for (const a of [...alerts].sort((x, y) => x.starts_at - y.starts_at)) {
 		const machine = a.machine;
 		const group =
-			machine === null
-				? undefined
-				: groups.findLast((g) => g.machine === machine && a.starts_at - g.to <= near(g, a));
+			machine === null ? undefined : groups.findLast((g) => g.machine === machine && belongs(a, g));
 		if (group) {
 			group.alerts.push(a);
 			group.to = Math.max(group.to, endOf(a, now));
@@ -52,17 +50,14 @@ export function incidents(alerts: readonly Alert[], now: Ms): Incident[] {
 }
 
 /**
- * How long after a group ends an alert may still start and belong to it. An alert that began
- * near the group's start is part of it; one that only happens to overlap a long, unrelated
- * alert is not.
+ * Whether an alert is part of what a group tells: it began near the last one of it, or while its
+ * machine was down. One that only happens to overlap a long, unrelated alert is not.
  */
-const near = (g: { from: Ms; to: Ms; alerts: Alert[] }, a: Alert) => {
-	const last = g.alerts.at(-1)!;
-	const close =
-		a.starts_at - last.starts_at <= NEAR ||
-		(g.alerts.some((x) => x.rule === 'MachineDown') && a.starts_at <= g.to);
-	return close ? NEAR : -Infinity;
-};
+function belongs(a: Alert, { to, alerts }: { to: Ms; alerts: Alert[] }) {
+	if (a.starts_at - to > NEAR) return false;
+	const down = alerts.some((x) => x.rule === 'MachineDown') && a.starts_at <= to;
+	return down || a.starts_at - alerts.at(-1)!.starts_at <= NEAR;
+}
 
 /**
  * What went wrong again and again within one day, together: `list`, newest first, as the runs of
