@@ -219,6 +219,17 @@ fn a_logfmt_line_is_its_message_and_its_fields() {
             ("err", "dial: no route"),
         ]
     );
+    // passed on by a program that puts a level of its own before it
+    for (line, level, other) in [
+        (r#"INFO level=error msg="it broke""#, Level::Error, "INFO"),
+        (r#"ERROR level=info msg="it broke""#, Level::Error, "info"),
+    ] {
+        let both = info(line);
+        assert_eq!((both.level, both.text.as_str()), (level, "it broke"));
+        assert_eq!(fields(&both), [("level", other)], "{line}");
+    }
+    let same = info(r#"WARN level=warning msg="it creaks""#);
+    assert_eq!((same.level, fields(&same)), (Level::Warn, vec![]));
     // pairs with no message are just text
     let line = "dev=/dev/disk1 result=0 repairs=0";
     reads(line, Level::Info, line);

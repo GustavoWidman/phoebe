@@ -41,7 +41,7 @@ const SIGNS: &str = r"^\s*(?:[\w.-]+-\d+ +\|\s*)?(?:<[0-4]>|[EWF]\d{4} )";
 /// line. the name is in the group `word` or `value`.
 ///
 /// Loki takes ten times as long for an expression Go compiles to more than 500
-/// instructions. this one is under 460
+/// instructions. this one is under 485
 fn names_itself(least: Level) -> String {
     let names = |but: &str| -> String {
         let names = LEVELS
@@ -63,11 +63,12 @@ fn names_itself(least: Level) -> String {
         format!(r"{gap}(?:{container})?(?:\[?{time}(?:[\s|\]]|\x1b\[[\d;]*m)*(?:{sender})?)?{ids}");
     let word =
         format!(r"[\[<|]{gap}{name}{gap}[\]>|]|(?:{loud})(?:[\s|\]:\x1b]|$)|{titled}:(?:\s|$)");
+    let lower = r"(?:[\[<]?(?i:info?|notice|debug)[\]>]?:? +)?";
     let pairs = r#"(?:[\w.@-]+=(?:"(?:[^"\\]|\\.)*"|(?:[^"\s]\S*)?)\s+)*"#;
     let key = r#"(?:(?:log\.?)?level(?:name)?|lvl|severity)"?\s*[:=]"#;
     let ended = r#"(?:[\s"}\x1b,]|$)"#;
     format!(
-        r#"(?s)^{head}(?:(?P<word>{word})|(?:\{{.*?"|{pairs}){key}{gap}"?(?P<value>{name}|[456]0){ended})"#
+        r#"(?s)^{head}(?:(?P<word>{word})|(?:\{{.*?"|{lower}{pairs}){key}{gap}"?(?P<value>{name}|[456]0){ended})"#
     )
 }
 
