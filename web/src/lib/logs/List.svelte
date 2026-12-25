@@ -3,6 +3,7 @@
 	top while the reader is there, and wait above it while they are further down.
 -->
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { clock } from '#lib/data/clock.svelte.ts';
 	import { count, dayName, hms, when } from '#lib/derive/format.ts';
 	import { viewport } from '#lib/ui/viewport.svelte.ts';
@@ -105,13 +106,16 @@
 		if (at[at.length - 1] - top - height < AHEAD) feed.older();
 	});
 
-	// the lines of another search start from their top; those around a moment, from the moment
+	// the lines of another search start from their top; those around a moment, from the moment.
+	// that is for new answers alone: what comes after them, and scrolling, leave the list be
 	$effect(() => {
 		if (!feed.answers) return;
-		const index = moment === null ? -1 : rows.findIndex((r) => r.kind === 'moment');
-		if (viewport.phone) {
-			if (top > 0) go(0);
-		} else go(index > 0 ? at[index] - box.clientHeight * 0.35 : 0);
+		untrack(() => {
+			const index = moment === null ? -1 : rows.findIndex((r) => r.kind === 'moment');
+			if (viewport.phone) {
+				if (top > 0) go(0);
+			} else go(index > 0 ? at[index] - box.clientHeight * 0.35 : 0);
+		});
 	});
 
 	export function release() {
@@ -142,7 +146,7 @@
 	const end = $derived.by(() => {
 		switch (feed.status) {
 			case 'failed':
-				return null;
+				return all.length ? feed.why : '';
 			case 'end':
 				return all.length ? 'No older lines' : '';
 			default:
@@ -185,11 +189,7 @@
 		{/each}
 	</div>
 	<div style:height="{drawn.after}px"></div>
-	<p class="end">
-		{#if feed.status === 'failed'}
-			{feed.why}
-		{:else}{end}{/if}
-	</p>
+	<p class="end">{end}</p>
 </div>
 
 <style>

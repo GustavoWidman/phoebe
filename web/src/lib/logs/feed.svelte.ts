@@ -89,6 +89,8 @@ export class Feed {
 		const abort = (this.#abort = new AbortController());
 		this.status = 'asking';
 		this.why = null;
+		// how far back the last filter's lines go says nothing of this one's
+		this.#before = null;
 		this.#wanted = Math.min(this.page, 80);
 		const ask = () => {
 			const back = get(pageUrl(f, null, this.page), parseLogPage, abort.signal);
@@ -101,7 +103,8 @@ export class Feed {
 					if (abort.signal.aborted) return;
 					this.#ids = new Set(page.lines.map((l) => l.id));
 					this.lines = after ? [...this.#unseen(after.lines), ...page.lines] : page.lines;
-					this.after = after && after.lines.length >= this.later ? 'more' : 'none';
+					this.after =
+						f.until === null || (after && after.lines.length < this.later) ? 'none' : 'more';
 					this.held = [];
 					this.answers = f;
 					this.#took(page, f, abort);
@@ -109,20 +112,26 @@ export class Feed {
 				},
 				(e) => {
 					if (abort.signal.aborted) return;
-					this.#fail(e);
-					// a search that cannot be read stays as wrong as it is
-					if (!(e instanceof Refused) || e.status >= 500)
-						setTimeout(() => abort.signal.aborted || ask(), RETRY);
+					if (!this.#failed(e, ask, abort)) {
+						// a search that cannot be read has no lines
+						this.lines = [];
+						this.held = [];
+						this.answers = f;
+					}
 				}
 			);
 		};
 		ask();
 	}
 
-	#fail(e: unknown) {
+	/** says why there was no answer and asks again in a while, unless it would be refused again */
+	#failed(e: unknown, again: () => void, abort: AbortController): boolean {
 		if (e instanceof ParseError) console.warn(`phoebe: ${e.message}`);
 		this.why = e instanceof Refused ? e.message : 'No node answered';
 		this.status = 'failed';
+		if (e instanceof Refused && e.status < 500) return false;
+		setTimeout(() => abort.signal.aborted || again(), RETRY);
+		return true;
 	}
 
 	/** what a page says about the pages after it */
@@ -135,21 +144,21 @@ export class Feed {
 	}
 
 	#older(f: Filter, abort: AbortController) {
-		this.status = 'searching';
+		// one that failed says so until it is answered
+		if (this.status !== 'failed') this.status = 'searching';
 		get(pageUrl(f, this.#before, this.page), parseLogPage, abort.signal).then(
 			(page) => {
 				if (abort.signal.aborted) return;
 				this.lines = [...this.lines, ...this.#unseen(page.lines)];
 				this.#took(page, f, abort);
 			},
-			(e) => abort.signal.aborted || this.#fail(e)
+			(e) => abort.signal.aborted || this.#failed(e, () => this.#older(f, abort), abort)
 		);
 	}
 
 	/** the reader nears the end of the list */
 	older = () => {
-		if (!this.answers || !this.#abort || !this.#before) return;
-		if (this.status !== 'more' && this.status !== 'failed') return;
+		if (this.status !== 'more' || !this.answers || !this.#abort) return;
 		this.#wanted = this.lines.length + Math.min(this.page, 80);
 		this.#older(this.answers, this.#abort);
 	};

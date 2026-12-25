@@ -55,7 +55,8 @@
 	const folds = pref('fold', ['yes', 'no'], 'yes');
 	let paused = $state(false);
 
-	const feed = new Feed(() => asked, { later: 60 });
+	/** on the phone the list starts at the moment, with what came after it a tap away */
+	const feed = new Feed(() => asked, { later: viewport.phone ? 0 : 60 });
 	const sources = new Ask(() => SOURCES, parseLogSources, { every: () => 300_000 });
 	const volume = new Ask(() => volumeUrl(filter, history.span), parseLogVolume, {
 		every: () => 30_000,
@@ -266,12 +267,7 @@
 			tall={only === 'unit'}
 			close={() => (sheet = null)}
 		>
-			{#snippet children()}<Facets
-					{filter}
-					sources={sources.value ?? []}
-					{change}
-					{only}
-				/>{/snippet}
+			{#snippet children()}<Facets {filter} sources={sources.value} {change} {only} />{/snippet}
 		</Sheet>
 	{/if}
 	{#if opened}
@@ -284,7 +280,7 @@
 	{/if}
 {:else}
 	<div class="desk">
-		<div class="facets"><Facets {filter} sources={sources.value ?? []} {change} /></div>
+		<div class="facets"><Facets {filter} sources={sources.value} {change} /></div>
 		<div class="over">
 			<div class="histogram"><Histogram volume={volume.value} level={filter.level} /></div>
 			<div class="side">{@render levels()}<span class="total">{total}</span></div>
@@ -348,8 +344,10 @@
 		margin-right: -6px;
 	}
 	.total {
+		min-height: 20px;
 		color: var(--mute);
 		font-size: 13px;
+		line-height: 20px;
 		font-variant-numeric: tabular-nums;
 	}
 	.chip {
