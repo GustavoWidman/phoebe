@@ -316,6 +316,9 @@ impl Head<'_> {
             }
             self.name(level, word);
             leveled = true;
+            if after.len() == rest.len() {
+                break;
+            }
             rest = after;
         }
         if leveled && self.stamped {
@@ -636,9 +639,9 @@ fn level_token(text: &str) -> Option<(Level, &str, &str)> {
     }
     let level = level_named(word)?;
     let loud = word.bytes().all(|b| b.is_ascii_uppercase());
-    // a go panic's word is its message
-    if word == "panic" {
-        return None;
+    // a go program's last words begin with it, and read as one with it
+    if word == "panic" && colon {
+        return Some((level, word, text));
     }
     if colon {
         return Some((level, word, after[1..].trim_start()));

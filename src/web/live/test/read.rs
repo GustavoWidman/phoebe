@@ -109,6 +109,12 @@ fn the_level_a_line_names_stands_in_for_info() {
         ("Error: it broke", Level::Error, "it broke"),
         ("warning: warning: it creaks", Level::Warn, "it creaks"),
         (
+            "panic: assignment to entry in nil map",
+            Level::Error,
+            "panic: assignment to entry in nil map",
+        ),
+        ("error: panic: it broke", Level::Error, "panic: it broke"),
+        (
             "ERROR [\u{3000}err] it broke",
             Level::Error,
             "[\u{3000}err] it broke",

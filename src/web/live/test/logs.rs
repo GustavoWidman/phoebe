@@ -378,7 +378,7 @@ fn a_level_a_line_only_mentions_is_not_its_own() {
         r#"{"level":"info","msg":"sent {\"level\":\"error\"}"}"#,
         "+ echo ERROR: no",
         "GET /error/500 200 1ms",
-        "panic: at the disco",
+        "panic at the disco",
     ] {
         assert_eq!(reads(line).min(Level::Info), Level::Info, "{line}");
         assert_eq!(asked.counts(line), Level::Info, "{line}");

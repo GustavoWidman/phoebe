@@ -43,16 +43,10 @@ const SIGNS: &str = r"^\s*(?:[\w.-]+-\d+ +\|\s*)?(?:<[0-4]>|[EWF]\d{4} )";
 /// Loki takes ten times as long for an expression Go compiles to more than 500
 /// instructions. this one is under 485
 fn names_itself(least: Level) -> String {
-    let names = |but: &str| -> String {
-        let names = LEVELS
-            .iter()
-            .filter(|(name, level)| *level <= least && *name != but);
-        names.map(|(name, _)| *name).collect::<Vec<_>>().join("|")
-    };
-    let name = format!("(?i:{})", names(""));
-    let loud = names("").to_uppercase();
-    // `panic: ` begins the message of a go program
-    let titled = format!("(?:(?i:{})|Panic)", names("panic"));
+    let names = LEVELS.iter().filter(|(_, level)| *level <= least);
+    let names = names.map(|(name, _)| *name).collect::<Vec<_>>().join("|");
+    let name = format!("(?i:{names})");
+    let loud = names.to_uppercase();
     // blanks and a terminal's colors
     let gap = r"(?:\s|\x1b\[[\d;]*m)*";
     let time = r"(?:[A-Z][a-z][a-z],? )*[\d /T-]*:\d+:[\d.,]+ ?[\d:+UTCGMZ-]*";
@@ -62,7 +56,7 @@ fn names_itself(least: Level) -> String {
     let head =
         format!(r"{gap}(?:{container})?(?:\[?{time}(?:[\s|\]]|\x1b\[[\d;]*m)*(?:{sender})?)?{ids}");
     let word =
-        format!(r"[\[<|]{gap}{name}{gap}[\]>|]|(?:{loud})(?:[\s|\]:\x1b]|$)|{titled}:(?:\s|$)");
+        format!(r"[\[<|]{gap}{name}{gap}[\]>|]|(?:{loud})(?:[\s|\]:\x1b]|$)|{name}:(?:\s|$)");
     let lower = r"(?:[\[<]?(?i:info?|notice|debug)[\]>]?:? +)?";
     let pairs = r#"(?:[\w.@-]+=(?:"(?:[^"\\]|\\.)*"|(?:[^"\s]\S*)?)\s+)*"#;
     let key = r#"(?:(?:log\.?)?level(?:name)?|lvl|severity)"?\s*[:=]"#;
