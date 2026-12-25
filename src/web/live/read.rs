@@ -128,34 +128,35 @@ pub fn plain(line: &str) -> Cow<'_, str> {
 }
 
 /// the names loggers give a level, whatever their case
-pub fn level_named(word: &str) -> Option<Level> {
-    const NAMES: [(&str, Level); 24] = [
-        ("error", Level::Error),
-        ("erro", Level::Error),
-        ("err", Level::Error),
-        ("eror", Level::Error),
-        ("fatal", Level::Error),
-        ("panic", Level::Error),
-        ("dpanic", Level::Error),
-        ("crit", Level::Error),
-        ("critical", Level::Error),
-        ("alert", Level::Error),
-        ("emerg", Level::Error),
-        ("warn", Level::Warn),
-        ("warning", Level::Warn),
-        ("wrn", Level::Warn),
-        ("info", Level::Info),
-        ("information", Level::Info),
-        ("inf", Level::Info),
-        ("notice", Level::Info),
-        ("debug", Level::Debug),
-        ("debu", Level::Debug),
-        ("dbg", Level::Debug),
-        ("trace", Level::Debug),
-        ("trac", Level::Debug),
-        ("trc", Level::Debug),
-    ];
-    NAMES
+pub const LEVELS: [(&str, Level); 24] = [
+    ("error", Level::Error),
+    ("erro", Level::Error),
+    ("err", Level::Error),
+    ("eror", Level::Error),
+    ("fatal", Level::Error),
+    ("panic", Level::Error),
+    ("dpanic", Level::Error),
+    ("crit", Level::Error),
+    ("critical", Level::Error),
+    ("alert", Level::Error),
+    ("emerg", Level::Error),
+    ("warn", Level::Warn),
+    ("warning", Level::Warn),
+    ("wrn", Level::Warn),
+    ("info", Level::Info),
+    ("information", Level::Info),
+    ("inf", Level::Info),
+    ("notice", Level::Info),
+    ("debug", Level::Debug),
+    ("debu", Level::Debug),
+    ("dbg", Level::Debug),
+    ("trace", Level::Debug),
+    ("trac", Level::Debug),
+    ("trc", Level::Debug),
+];
+
+fn level_named(word: &str) -> Option<Level> {
+    LEVELS
         .iter()
         .find(|(name, _)| name.eq_ignore_ascii_case(word))
         .map(|(_, level)| *level)
@@ -535,7 +536,7 @@ fn is_time_key(key: &str) -> bool {
 }
 
 /// a level by its name, or by the number pino and bunyan give it
-fn structured_level(value: &str) -> Option<Level> {
+pub fn structured_level(value: &str) -> Option<Level> {
     level_named(value).or(match value {
         "10" | "20" => Some(Level::Debug),
         "30" => Some(Level::Info),

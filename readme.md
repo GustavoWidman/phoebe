@@ -433,7 +433,9 @@ that one.
 how many lines there are over time comes in at most 120 buckets on round
 times, by level. those are kept like the trends are, and counted again only
 while late lines can still arrive, 5 minutes after a bucket ends. up to a day
-at a time, a line counts at the level it names itself. for longer than that it
+at a time, a line counts at the level it names itself, as long as it names it
+with a word: pino's `50` and klog's `E` count as the journal filed them, and
+searching for the level still finds them. for longer than a day every line
 counts at the one the journal gave it, because reading a month of text to find
 out is more than loki has patience for.
 
