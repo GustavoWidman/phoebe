@@ -176,8 +176,12 @@ fn carries_on(line: &str, body: &str) -> bool {
         return true;
     }
     if let Some(place) = body.strip_prefix("at ") {
-        // `at Foo.bar(Foo.java:7)` or `at src/main.rs:7`, not `at least`
-        return place.contains('(') || place.split(':').nth(1).is_some_and(starts_with_digit);
+        // `at Foo.bar(Foo.java:7)` or `at src/main.rs:7`, not `at least` or
+        // `at 10:30`
+        return place.contains('(')
+            || place
+                .split_once(':')
+                .is_some_and(|(file, line)| file.contains(['.', '/']) && starts_with_digit(line));
     }
     body.len() <= 3 && body.bytes().all(|byte| b"}]),;".contains(&byte))
 }
