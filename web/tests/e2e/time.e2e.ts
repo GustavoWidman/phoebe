@@ -106,3 +106,34 @@ test('a span marked out on a chart is zoomed to', async ({ page, fleet: _ }, inf
 	expect(hours).toBeGreaterThan(4);
 	expect(hours).toBeLessThan(5.6);
 });
+
+test('the past holds the machines and the alerts of then', async ({ page, fleet }) => {
+	// laptop-mac was awake four hours ago, a disk was almost full and a certificate about to expire
+	const at = Math.round(fleet.now / 1000) - 4 * 3600;
+	await page.goto(`/?at=${at}`);
+	const main = page.getByRole('main');
+	await expect(main.locator('[data-machine="laptop-mac"]')).toHaveAttribute('data-kind', 'up');
+	await page.goto(`/alerts?at=${at}`);
+	await expect(h1(page)).toHaveText('2 alerts were firing');
+	const before = main
+		.locator('a, h2')
+		.filter({ hasText: /Last 30 days|almost full|about to expire/ });
+	await expect(before.first()).toContainText(/almost full|about to expire/);
+	await expect(before.nth(2)).toHaveText('Last 30 days');
+});
+
+test('the month the alerts span is left with them, also after a reload', async ({
+	page,
+	fleet: _
+}) => {
+	await page.goto('/');
+	await expect(h1(page)).toHaveText('3 things are wrong');
+	const nav = page.getByRole('navigation', { name: 'Main' });
+	await nav.getByRole('link', { name: 'Alerts' }).click();
+	await expect(page).toHaveURL('/alerts?range=30d');
+	await page.reload();
+	await expect(h1(page)).toContainText('firing');
+	await nav.getByRole('link', { name: 'Fleet' }).click();
+	await expect(page).toHaveURL('/');
+	await expect(page.getByRole('radio', { name: '24h', exact: true })).toBeChecked();
+});
