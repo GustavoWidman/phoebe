@@ -382,6 +382,7 @@ fn a_line_that_carries_on_another_says_so() {
     for line in [
         "Traceback (most recent call last):",
         "at least 3 of them",
+        "at 10:30 the backup started",
         " r3 : a password is required",
         "  2026-12-25T18:02:18Z ERROR auth: failed",
         "  WARN it creaks",
