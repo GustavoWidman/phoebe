@@ -103,11 +103,14 @@
 		line-height: 16px;
 		text-align: center;
 	}
+	/* it scrolls where there is no room for all, and fades out to say so */
 	.machines {
 		min-width: 0;
-		padding-left: 20px;
+		padding: 0 24px 0 20px;
 		border-left: 1px solid var(--rule);
-		overflow: hidden;
+		overflow: auto hidden;
+		scrollbar-width: none;
+		mask-image: linear-gradient(to left, transparent, var(--ink) 24px);
 	}
 	.find {
 		display: flex;
