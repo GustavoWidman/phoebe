@@ -7,6 +7,7 @@
 	import { untrack } from 'svelte';
 	import { clock } from '#lib/data/clock.svelte.ts';
 	import { count, dayName, hms, when } from '#lib/derive/format.ts';
+	import { router } from '#lib/router.svelte.ts';
 	import { viewport } from '#lib/ui/viewport.svelte.ts';
 	import type { Ms } from '#lib/wire/model.ts';
 	import type { Feed } from './feed.svelte.ts';
@@ -107,16 +108,49 @@
 		if (at[at.length - 1] - top - height < AHEAD) feed.older();
 	});
 
-	// the lines of another search start from their top; those around a moment, from the moment.
-	// that is for new answers alone: what comes after them, and scrolling, leave the list be
+	// the page keeps its place in the browser's history, and here the list scrolls in its stead
+	$effect(() => (viewport.phone ? undefined : router.scrolls(() => box)));
+	/** the entry of the history whose place the list has taken up */
+	let entry: number | null = null;
+	/** where the list was left, until it is long enough to be there again */
+	let left = $state<number | null>(null);
+	/** another search takes this one's place, and nobody left it anywhere yet */
+	export function restart() {
+		entry = router.nav.depth;
+	}
+
+	// the lines of another search start from their top; those around a moment, from the moment;
+	// those the reader comes back to, from where they were left. that is for new answers alone:
+	// what comes after them, and scrolling, leave the list be
 	$effect(() => {
 		if (!feed.answers) return;
 		untrack(() => {
-			const index = moment === null ? -1 : rows.findIndex((r) => r.kind === 'moment');
+			const { depth, top: was } = router.nav;
+			const opening = entry === null;
+			left = !viewport.phone && depth !== entry && was ? was : null;
+			entry = depth;
+			if (left !== null) return;
 			if (viewport.phone) {
-				if (top > 0) go(0);
-			} else go(index > 0 ? at[index] - box.clientHeight * 0.35 : 0);
+				// where the page starts out is the frame's to say
+				if (!opening && top > 0) go(0);
+			} else {
+				const index = moment === null ? -1 : rows.findIndex((r) => r.kind === 'moment');
+				go(index > 0 ? at[index] - box.clientHeight * 0.35 : 0);
+			}
 		});
+	});
+	// further down than the first page goes, the end of the list is as near as it gets, which asks
+	// for more; a reader who scrolls meanwhile is where they want to be
+	let reached: number | null = null;
+	$effect(() => {
+		void at;
+		if (left === null) reached = null;
+		else if (reached !== null && box.scrollTop !== reached) left = null;
+		else {
+			go(left);
+			reached = box.scrollTop;
+			if (reached >= left - 1 || feed.status === 'end') left = null;
+		}
 	});
 
 	export function release() {

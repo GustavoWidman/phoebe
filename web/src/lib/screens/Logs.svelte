@@ -85,6 +85,7 @@
 		const { to: _, ...choices } = params({ ...filter, ...part });
 		if (part.q !== undefined) typed = part.q;
 		opened = null;
+		list?.restart();
 		router.set(choices);
 	}
 	// the address changed under the search: a link, or the way back

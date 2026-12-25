@@ -216,6 +216,53 @@ test('a search with no line before the moment still shows the ones after it', as
 	await expect(after).toHaveCount(0);
 });
 
+test('the log is where it was left, gone back to or reloaded', async ({ page, fleet }, info) => {
+	test.skip(info.project.name === 'phone', 'the page scrolls there, not the log');
+	const top = () => scroll(page, 0);
+	const past = Math.round(fleet.now / 1000) - 4 * 3600;
+	// further than one page of lines goes, and before the moment the log is around
+	for (const [path, down] of [
+		['/logs', 9000],
+		[`/logs?at=${past}`, 2600]
+	] as const) {
+		await page.goto(path);
+		await expect(lines(page).first()).toBeVisible();
+		await expect.poll(async () => scroll(page, down - (await top()))).toBe(down);
+		await page
+			.getByRole('navigation', { name: 'Main' })
+			.getByRole('link', { name: 'Alerts' })
+			.click();
+		await expect(log(page)).toHaveCount(0);
+		await page.goBack();
+		await expect.poll(top).toBe(down);
+		await page.reload();
+		await expect.poll(top).toBe(down);
+	}
+	// another search was not left anywhere: it starts at the moment
+	await search(page).fill('poll');
+	await expect(log(page).locator('mark').first()).toBeVisible();
+	await expect(log(page).locator('.moment')).toBeInViewport();
+});
+
+test('lines that arrive leave the page where it is scrolled to', async ({
+	page,
+	fleet: _
+}, info) => {
+	test.skip(info.project.name === 'desktop', 'the log scrolls there, not the page');
+	let answer = () => {};
+	const held = new Promise<void>((ok) => (answer = ok));
+	await page.route(/\/api\/logs\?/, (r) => held.then(() => r.continue()));
+	await page.goto('/logs');
+	await expect(search(page)).toBeVisible();
+	await page.addStyleTag({ content: 'main { min-height: 4000px }' });
+	const was = await scroll(page, 1500);
+	expect(was).toBe(1500);
+	answer();
+	await expect(lines(page).first()).toBeAttached();
+	await page.waitForTimeout(300);
+	expect(await scroll(page, 0)).toBe(was);
+});
+
 test('a link to a moment asks for no lines but its own', async ({ page, fleet }) => {
 	const asked: string[] = [];
 	page.on('request', (r) => r.url().includes('/api/logs?') && asked.push(r.url()));

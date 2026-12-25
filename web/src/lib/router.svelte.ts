@@ -156,7 +156,10 @@ export const router = {
 	set,
 	/** back to where the app came from, or to `to` when it opened here */
 	back: (to = '/') => (nav.depth > 0 ? history.back() : open(to, true)),
+	/** says what scrolls, until what it returns is called */
 	scrolls(element: typeof scroller) {
+		const was = scroller;
 		scroller = element;
+		return () => void (scroller = was);
 	}
 };
