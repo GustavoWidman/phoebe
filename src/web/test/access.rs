@@ -93,9 +93,10 @@ impl Reader {
     }
 }
 
-const SIGNED: [&str; 7] = [
+const SIGNED: [&str; 8] = [
     "/api/stream",
-    "/api/series?of=machine:lab&metric=cpu&range=1h",
+    "/api/trends",
+    "/api/charts?of=machine:lab&range=1h",
     "/api/logs?machine=lab",
     "/api/logs/tail?machine=lab",
     "/api/alerts",
@@ -148,7 +149,7 @@ async fn a_signed_in_browser_reads_every_route_its_proof_names() {
 async fn a_stream_ends_with_its_session() {
     // the held clock brings the tail no lines, so it says only that it ended
     for (path, first) in [
-        ("/api/stream", "snapshot"),
+        ("/api/stream", "fleet"),
         ("/api/logs/tail?machine=lab", "expired"),
     ] {
         // a session that ends a second from now

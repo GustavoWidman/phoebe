@@ -58,14 +58,16 @@ export type PushView = {
   edit: string | null;
 };
 
-/** one message of `GET /api/stream`. a snapshot is the whole fleet, sent on connect and again whenever it changes */
-export type StreamEvent = { kind: "snapshot" } & Snapshot | { kind: "expired" };
+/** one message of `GET /api/stream`, whose event name is its `kind`. what rarely changes and what changes at every scrape travel apart */
+export type StreamEvent =
+  | { kind: "fleet" } & Snapshot
+  | { kind: "change" } & Change
+  | { kind: "pulse" } & Pulse
+  | { kind: "expired" };
 
 /** the fleet at one moment, as one node sees it */
 export type Snapshot = {
   schema: number;
-  /** the moment it describes */
-  at: Ms;
   /** the node whose phoebe built it, from whose view `nodes` is seen */
   served_by: Hostname;
   /** in registry order */
@@ -76,6 +78,25 @@ export type Snapshot = {
   services: Array<Service>;
   /** firing, newest first, then resolved in the last 24 hours, newest first */
   alerts: Array<Alert>;
+  pulse: Pulse;
+};
+
+/** each machine and service replaces the one of its name (a service's is its machine's too); `nodes` and `alerts` replace the whole list */
+export type Change = {
+  nodes?: Array<Node>;
+  machines: Array<Machine>;
+  services: Array<Service>;
+  alerts?: Array<Alert>;
+};
+
+/** what moves at every scrape */
+export type Pulse = {
+  /** the moment its numbers were read; it stands still while the serving node's prometheus does not answer */
+  at: Ms;
+  /** by machine name; a machine that does not answer is absent */
+  machines: { [key in string]: Vitals };
+  /** by `<machine>/<service>`: the median across nodes of the slowest of the service's probes, in milliseconds; absent while no node reaches it */
+  latency: { [key in string]: number };
 };
 
 /** a node's stores, each up or not as `served_by` sees it */
@@ -108,21 +129,52 @@ export type Hardware = {
   disk_bytes: number;
 };
 
-/** whether the machine answers its scrapes */
+/** whether the machine answers its scrapes. a `since` is absent while it is not known; once known it stays as it is for as long as the state holds. while the serving node's prometheus does not answer, a machine keeps the state it was last seen in */
 export type MachineState =
-  | { kind: "up"; since: Ms; booted_at: Ms; vitals: Vitals; units: Units }
-  | { kind: "down"; since: Ms }
-  | { kind: "resting"; since: Ms };
+  | {
+      kind: "up";
+      since?: Ms;
+      /** absent while it was not measured */
+      booted_at?: Ms;
+      /** absent while they were not measured */
+      units?: Units;
+      /** `/` first, then by mount */
+      volumes: Array<Volume>;
+    }
+  | { kind: "down"; since?: Ms }
+  | { kind: "resting"; since?: Ms };
 
-/** the machine's last scrape */
+/** a filesystem that is really there and stays: no memory, network, boot or recovery ones, and one entry for all that share a disk's space */
+export type Volume = {
+  /** where it is mounted */
+  mount: string;
+  bytes: number;
+  /** the fraction in use, to 3 decimals */
+  used: number;
+};
+
+/** the machine's last scrape. each number is absent while it is not known, which is not the same as zero */
 export type Vitals = {
   /** the fraction of cpu time spent working, over the last minute */
-  cpu: number;
+  cpu?: number;
   /** the fraction of memory in use */
-  mem: number;
+  mem?: number;
   /** the fraction of the root filesystem in use */
-  disk: number;
-  load1: number;
+  disk?: number;
+  /** the fraction of swap in use; absent on a machine without swap */
+  swap?: number;
+  /** the 1-minute load average */
+  load1?: number;
+  /** bytes per second received */
+  rx?: number;
+  /** bytes per second sent */
+  tx?: number;
+  /** bytes per second read from its disks */
+  read?: number;
+  /** bytes per second written to its disks */
+  write?: number;
+  /** degrees Celsius of its hottest sensor; absent on a machine without one */
+  temp?: number;
 };
 
 /** the machine's systemd units, or its launchd jobs on darwin */
@@ -133,7 +185,8 @@ export type Units = {
 
 export type FailedUnit = {
   name: string;
-  since: Ms;
+  /** absent while it is not known */
+  since?: Ms;
 };
 
 /** a service in the registry. two machines may each run a service of one name, so a service is its name and its machine together; services sort by name, then by machine */
@@ -157,8 +210,8 @@ export type UnitStatus = {
   /** the systemd unit, or the launchd label on darwin */
   name: string;
   state: UnitState;
-  /** when it entered `state`; unset while it is unknown */
-  since: Ms | null;
+  /** when it entered `state`; absent while it is not known */
+  since?: Ms;
 };
 
 export type UnitState = "active" | "activating" | "inactive" | "failed" | "unknown";
@@ -169,7 +222,7 @@ export type Heartbeat = {
   /** how far behind the gauge may fall before ServiceStale fires */
   within_ms: number;
   state: HeartbeatState;
-  /** the last moment the service knew itself healthy; unset while the gauge is missing */
+  /** the last moment the service knew itself healthy; unset while the gauge is missing. it moves all the time, so no change is sent for it alone: it is as of the last event that carried the service */
   healthy_at: Ms | null;
 };
 
@@ -194,10 +247,8 @@ export type ProbeKind = "http" | "tcp" | "smtp" | "imap" | "dns";
 export type ProbeView = {
   node: Hostname;
   ok: boolean;
-  /** how long the probe took, up to its timeout when it failed */
-  latency_ms: number;
-  /** when `ok` last changed */
-  since: Ms;
+  /** when `ok` last changed; absent while it is not known */
+  since?: Ms;
 };
 
 export type Alert = {
@@ -226,8 +277,8 @@ export type AlertDetail = {
   alert: Alert;
   /** oldest first */
   timeline: Array<TimelineEntry>;
-  /** the series that shows what fired it, around when it did */
-  series: Series | null;
+  /** the one chart that shows what fired it, around when it did */
+  chart: Charts | null;
 };
 
 export type TimelineEntry =
@@ -236,31 +287,73 @@ export type TimelineEntry =
   | { kind: "resolved"; at: Ms; node: Hostname }
   | { kind: "notified"; at: Ms; by: Hostname; resolved: boolean };
 
-/** `GET /api/series`: one metric of one machine or service over a range */
-export type Series = {
-  of: Subject;
-  metric: Metric;
+/** `GET /api/trends`: the last 24 hours in 48 buckets of 30 minutes, oldest first, for sparklines and uptime bars. buckets start on the half hour, so a moment stays in its bucket; the last one is still filling. null where nothing was measured */
+export type Trends = {
+  /** when the first bucket starts */
   from: Ms;
-  to: Ms;
-  data: SeriesData;
-  /** for a service's latency, the spans a probe failed (from `node`, or from any node for the band), as against the nulls where nothing was measured at all; empty for a machine */
-  failing: Array<[Ms, Ms]>;
+  step_ms: number;
+  /** in registry order */
+  machines: Array<MachineTrend>;
+  /** by name, then by machine */
+  services: Array<ServiceTrend>;
 };
 
-export type Subject = { machine: Hostname } | { service: ServiceId };
+export type MachineTrend = {
+  name: Hostname;
+  /** the fraction of its scrapes it answered */
+  up: Array<number | null>;
+  cpu: Array<number | null>;
+  mem: Array<number | null>;
+  /** bytes per second, received and sent together */
+  net: Array<number | null>;
+};
 
-/** a machine's `cpu`, `mem` and `disk` are fractions, `net` is bytes per second received (`rx`) and sent (`tx`), `load` the 1-minute load average; a service's `latency` is milliseconds, the slowest of its probes */
-export type Metric = "cpu" | "mem" | "disk" | "net" | "load" | "latency";
+export type ServiceTrend = {
+  name: ServiceName;
+  machine: Hostname;
+  /** the fraction of its probes' runs, over every node, that succeeded; for a service without probes, the fraction of the time its unit was active */
+  up: Array<number | null>;
+  /** milliseconds, the median across the nodes that reach it */
+  latency: Array<number | null>;
+};
 
-/** points are `[t, value]`, or `[t, min, median, max]` across nodes; null where nothing was measured */
-export type SeriesData =
-  | { kind: "lines"; lines: Array<Line> }
-  | { kind: "band"; points: Array<[Ms, number | null, number | null, number | null]> };
+/** `GET /api/charts`: every chart of one subject over a range, all on one grid of `points` points */
+export type Charts = {
+  of: Subject;
+  /** the first point. every point is a whole number of steps since the epoch, so answers within one step share their grid */
+  from: Ms;
+  step_ms: number;
+  points: number;
+  /** a chart the subject has nothing for is left out */
+  charts: Array<Chart>;
+};
+
+export type Subject = "fleet" | { machine: Hostname } | { service: ServiceId };
+
+export type Chart = {
+  metric: Metric;
+  lines: Array<Line>;
+};
+
+/** `cpu`, `mem`, `swap` and `disk` are fractions, `load` the 1-minute load average, `net` and `io` bytes per second, `temp` degrees Celsius, and `latency` milliseconds, the slowest of a service's probes */
+export type Metric =
+  | "cpu"
+  | "mem"
+  | "swap"
+  | "disk"
+  | "load"
+  | "net"
+  | "io"
+  | "temp"
+  | "latency";
 
 export type Line = {
-  /** the metric, `rx` or `tx` for `net`, or the node a latency is from */
+  /** the metric, `rx` or `tx` for a machine's `net`, `read` or `write` for its `io`, the node a latency is from, or the machine in the fleet's charts */
   name: string;
-  points: Array<[Ms, number | null]>;
+  /** one per point, each over the step that ends there; null where nothing was measured */
+  values: Array<number | null>;
+  /** for a latency, the spans a probe failed for a minute or more, as against the nulls where nothing was measured at all; absent when none did */
+  failing?: Array<[Ms, Ms]>;
 };
 
 /** `GET /api/logs` */

@@ -8,7 +8,9 @@
 //! the cloudflare tunnel that brings visitors to it ([connector]).
 
 pub mod connector;
+pub mod feed;
 pub mod fixture;
+pub mod grid;
 pub mod live;
 pub mod push;
 pub mod query;

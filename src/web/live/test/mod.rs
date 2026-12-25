@@ -6,8 +6,13 @@ mod heartbeat;
 mod hook;
 mod record;
 mod registry;
+mod since;
+mod trends;
 
-use std::collections::{BTreeMap, HashMap};
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::Path,
+};
 
 use serde::Deserialize;
 
@@ -17,7 +22,7 @@ use super::{
     prometheus,
     promql::Named,
     registry::Registry,
-    snapshot::{self, Answers},
+    snapshot::{self, Answers, Memory, Tick},
 };
 use crate::web::wire::{Alert, Hostname, Snapshot};
 
@@ -52,16 +57,26 @@ impl Recorded {
         }
     }
 
-    pub fn answers(&self) -> Answers {
-        Answers {
-            series: Named::SNAPSHOT
-                .into_iter()
-                .map(|series| {
-                    let body = Self::file(&format!("prometheus/{}.json", series.name()));
-                    (series, prometheus::vector(&body).unwrap())
-                })
-                .collect(),
+    /// what was answered to each of `series` at `self.now`; one with no
+    /// recording is one prometheus did not answer
+    fn answers_to(&self, series: &[Named]) -> Answers {
+        let mut answers = Answers::default();
+        for series in series {
+            let name = format!("prometheus/{}.json", series.name());
+            if Path::new(RECORDED).join(&name).exists() {
+                let samples = prometheus::vector(&Self::file(&name)).unwrap();
+                answers.insert(*series, self.now, samples);
+            }
         }
+        answers
+    }
+
+    pub fn answers(&self) -> Answers {
+        self.answers_to(&Named::TICK)
+    }
+
+    pub fn history(&self) -> Answers {
+        self.answers_to(&Named::HISTORY)
     }
 
     pub fn alerts(&self) -> Vec<Alert> {
@@ -93,7 +108,30 @@ impl Recorded {
         })
     }
 
+    /// the first tick's snapshot, with the history known
     pub fn snapshot(&self) -> Snapshot {
-        snapshot::build(&self.registry, &self.answers(), self.now, self.alerts())
+        self.tick(
+            &self.registry,
+            &self.answers(),
+            self.now,
+            &mut Memory::default(),
+        )
+    }
+
+    /// what a tick at `now` publishes of `registry`
+    pub fn tick(
+        &self,
+        registry: &Registry,
+        answers: &Answers,
+        now: i64,
+        memory: &mut Memory,
+    ) -> Snapshot {
+        let tick = Tick {
+            registry,
+            now,
+            answers,
+            history: &self.history(),
+        };
+        snapshot::build(&tick, memory, self.alerts())
     }
 }

@@ -12,7 +12,7 @@ use serde_json::Value;
 use super::typescript::{literals, names, typescript};
 use crate::web::{
     fixture::{Fixture, START},
-    query::{LogPageQuery, LogQuery, Range, SeriesQuery},
+    query::{ChartsQuery, LogPageQuery, LogQuery, Range, Window},
     wire::*,
 };
 
@@ -74,13 +74,34 @@ fn every_type_the_typescript_names_is_declared() {
     assert!(undeclared.is_empty(), "undeclared: {undeclared:?}");
 }
 
-/// a series cut to its first three points, enough to show its shape
-fn sample(mut series: Series) -> Series {
-    match &mut series.data {
-        SeriesData::Lines { lines } => lines.iter_mut().for_each(|line| line.points.truncate(3)),
-        SeriesData::Band { points } => points.truncate(3),
+/// the first three points of every line, enough to show their shape
+fn sample(mut charts: Charts) -> Charts {
+    charts.points = 3;
+    for line in charts.charts.iter_mut().flat_map(|chart| &mut chart.lines) {
+        line.values.truncate(3);
+        line.failing.truncate(1);
     }
-    series
+    charts
+}
+
+/// the first three buckets of a machine and of a service of every kind
+fn sample_trends(mut trends: Trends) -> Trends {
+    trends.machines.truncate(1);
+    trends
+        .services
+        .retain(|service| ["lavalink", "norn", "portfolio"].contains(&service.name.0.as_str()));
+    let values = trends
+        .machines
+        .iter_mut()
+        .flat_map(|m| [&mut m.up, &mut m.cpu, &mut m.mem, &mut m.net])
+        .chain(
+            trends
+                .services
+                .iter_mut()
+                .flat_map(|s| [&mut s.up, &mut s.latency]),
+        );
+    values.for_each(|values| values.truncate(3));
+    trends
 }
 
 /// states the simulated fleet's story never reaches, written by hand
@@ -107,7 +128,7 @@ fn other() -> Other {
             always_on: true,
             hardware: None,
             state: MachineState::Down {
-                since: at(-420_000),
+                since: Some(at(-420_000)),
             },
         }],
         units: vec![
@@ -135,8 +156,7 @@ fn other() -> Other {
             views: vec![ProbeView {
                 node: "altar".into(),
                 ok: true,
-                latency_ms: 27.4,
-                since: at(-86_400_000),
+                since: Some(at(-86_400_000)),
             }],
         }],
         lines: vec![LogLine {
@@ -153,31 +173,23 @@ fn other() -> Other {
 /// simulated fleet at the start of its timeline, and [Other]
 fn contract() -> String {
     let fixture = Fixture::new(0.0);
-    let snapshot = Snapshot::clone(&fixture.fleet().borrow());
-
-    let series = |of: &str, metric, node: Option<&str>| {
-        let (kind, name) = of.split_once(':').unwrap();
-        let of = match kind {
-            "machine" => Subject::Machine(name.into()),
-            _ => Subject::Service(ServiceId::parse(name).unwrap()),
-        };
-        let query = SeriesQuery {
-            of,
-            metric,
-            range: Range::Hour,
-            node: node.map(Hostname::from),
-        };
-        sample(fixture.series(&query).unwrap())
+    let snapshot = Snapshot::clone(&fixture.feed().snapshot());
+    let change = Change {
+        nodes: Some(snapshot.nodes.clone()),
+        machines: vec![snapshot.machines[1].clone()],
+        services: vec![snapshot.services[0].clone()],
+        alerts: Some(Vec::new()),
     };
-    let series = vec![
-        series("machine:oracle-1", Metric::Cpu, None),
-        series("machine:oracle-1", Metric::Mem, None),
-        series("machine:oracle-2", Metric::Disk, None),
-        series("machine:lab", Metric::Load, None),
-        series("machine:lab", Metric::Net, None),
-        series("service:oracle-2/portfolio", Metric::Latency, None),
-        series("service:oracle-2/portfolio", Metric::Latency, Some("lab")),
-    ];
+
+    let charts = [
+        Subject::Fleet,
+        Subject::Machine("lab".into()),
+        Subject::Service(ServiceId::new("oracle-2", "portfolio")),
+    ]
+    .map(|of| {
+        let window = Window::Last(Range::Hour);
+        sample(fixture.charts(&ChartsQuery { of, window }).unwrap())
+    });
 
     let logs = fixture
         .logs(&LogPageQuery {
@@ -203,7 +215,7 @@ fn contract() -> String {
         .find(|alert| alert.rule == "DiskAlmostFull")
         .unwrap();
     let mut alert = fixture.alert(&resolved.id).unwrap();
-    alert.series = alert.series.map(sample);
+    alert.chart = alert.chart.map(sample);
 
     let viewer = Viewer {
         login: "gustavo@github".into(),
@@ -218,7 +230,8 @@ fn contract() -> String {
         signed_in: SignedIn,
         push: PushView,
         stream: Vec<StreamEvent>,
-        series: Vec<Series>,
+        trends: Trends,
+        charts: [Charts; 3],
         logs: LogPage,
         tail: Vec<LogEvent>,
         alerts: Vec<Alert>,
@@ -250,8 +263,14 @@ fn contract() -> String {
             viewer,
         },
         push: Fixture::push(),
-        stream: vec![StreamEvent::Snapshot(snapshot), StreamEvent::Expired],
-        series,
+        stream: vec![
+            StreamEvent::Pulse(snapshot.pulse.clone()),
+            StreamEvent::Fleet(snapshot),
+            StreamEvent::Change(change),
+            StreamEvent::Expired,
+        ],
+        trends: sample_trends(fixture.trends()),
+        charts,
         logs,
         tail,
         alerts,

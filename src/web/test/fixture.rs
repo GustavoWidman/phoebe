@@ -39,7 +39,7 @@ fn rules(alerts: &Value, state: &str) -> Vec<String> {
 async fn fleet(router: &axum::Router) -> Value {
     let mut stream = Events::open(router, "/api/stream").await;
     let message = stream.next().await;
-    assert_eq!(message.event, "snapshot");
+    assert_eq!(message.event, "fleet");
     message.data
 }
 
@@ -66,7 +66,7 @@ async fn the_timeline_starts_with_the_prototypes_fleet() {
     let router = simulated();
     let snapshot = fleet(&router).await;
 
-    assert_eq!(snapshot["at"], START);
+    assert_eq!(snapshot["pulse"]["at"], START);
     assert_eq!(
         rules(&snapshot["alerts"], "firing"),
         ["UnitFailed", "CertExpiring"]
@@ -150,16 +150,10 @@ async fn everything(router: &axum::Router) -> Vec<Value> {
         .to_owned();
     vec![
         fleet(router).await,
-        json(
-            router,
-            "/api/series?of=machine:oracle-1&metric=cpu&range=6h",
-        )
-        .await,
-        json(
-            router,
-            "/api/series?of=service:oracle-2/mail&metric=latency&range=24h",
-        )
-        .await,
+        json(router, "/api/trends").await,
+        json(router, "/api/charts?of=fleet&range=1h").await,
+        json(router, "/api/charts?of=machine:oracle-1&range=6h").await,
+        json(router, "/api/charts?of=service:oracle-2/mail&range=30d").await,
         json(router, "/api/logs?machine=lab&limit=200").await,
         json(router, "/api/alerts?range=7d").await,
         json(router, &format!("/api/alerts/{alert}")).await,
@@ -182,133 +176,289 @@ async fn a_moment_looks_the_same_however_the_clock_got_there() {
 async fn a_seek_reaches_an_open_stream() {
     let router = simulated();
     let mut stream = Events::open(&router, "/api/stream").await;
-    assert_eq!(stream.next().await.data["at"], START);
+    assert_eq!(stream.next().await.data["pulse"]["at"], START);
 
+    // ten minutes on, lab reaches r3dlust.com again and lavalink runs
     seek(&router, 600.0).await;
-    let moved = stream.next().await;
-    assert_eq!(moved.event, "snapshot");
-    assert_eq!(moved.data["at"], START + 10 * MINUTE);
-}
-
-#[tokio::test]
-async fn a_machine_series_spans_its_range_up_to_now() {
-    let router = simulated();
-    let series = json(
-        &router,
-        "/api/series?of=machine:oracle-1&metric=cpu&range=1h",
-    )
-    .await;
-
-    assert_eq!(series["data"]["kind"], "lines");
-    let points = series["data"]["lines"][0]["points"].as_array().unwrap();
-    assert_eq!(points.len(), 240);
-    assert_eq!(points.last().unwrap()[0], START);
-    assert_eq!(points[0][0], START - 60 * MINUTE + 15_000);
-    assert!(
-        points
-            .iter()
-            .all(|point| (0.0..=1.0).contains(&point[1].as_f64().unwrap()))
-    );
-
-    let net = json(&router, "/api/series?of=machine:lab&metric=net&range=7d").await;
-    let names: Vec<&Value> = net["data"]["lines"]
+    let change = stream.next().await;
+    assert_eq!(change.event, "change");
+    let changed: Vec<&str> = change.data["services"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|line| &line["name"])
+        .map(|service| service["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, ["rx", "tx"]);
+    assert_eq!(changed, ["lavalink", "portfolio"]);
+    assert!(change.data["nodes"].is_null(), "the nodes are as they were");
+
+    let pulse = stream.next().await;
+    assert_eq!(pulse.event, "pulse");
+    assert_eq!(pulse.data["at"], START + 10 * MINUTE);
+    assert_eq!(
+        fleet(&router).await["pulse"]["machines"],
+        pulse.data["machines"]
+    );
 }
 
 #[tokio::test]
-async fn a_resting_machine_has_no_points() {
+async fn the_pulse_has_what_answers_and_only_what_it_has() {
     let router = simulated();
-    let series = json(
-        &router,
-        "/api/series?of=machine:laptop-mac&metric=mem&range=6h",
-    )
-    .await;
-    let points = series["data"]["lines"][0]["points"].as_array().unwrap();
-    let asleep = brt(13, 5, 0);
+    let pulse = &fleet(&router).await["pulse"];
+    let machines = pulse["machines"].as_object().unwrap();
+    // both desktops rest
+    assert_eq!(
+        machines.keys().collect::<Vec<_>>(),
+        ["altar", "lab", "oracle-1", "oracle-2"]
+    );
+    assert!(machines["lab"]["temp"].is_number());
+    assert!(
+        machines["oracle-1"].get("temp").is_none(),
+        "a virtual machine has no sensor"
+    );
 
-    for point in points {
-        let at = point[0].as_i64().unwrap();
-        assert_eq!(point[1].is_null(), at >= asleep, "at {at}");
+    let latency = pulse["latency"].as_object().unwrap();
+    assert!(latency["oracle-2/mail"].is_number());
+    assert!(!latency.contains_key("oracle-1/lavalink"), "no probes");
+    assert!(!latency.contains_key("oracle-1/norn"), "a heartbeat only");
+}
+
+#[tokio::test]
+async fn a_machine_lists_its_volumes() {
+    let router = simulated();
+    let snapshot = fleet(&router).await;
+    let mounts = |machine: &str| -> Vec<String> {
+        named(&snapshot["machines"], machine)["state"]["volumes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|volume| volume["mount"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(mounts("lab"), ["/", "/mnt/archive"]);
+    assert_eq!(mounts("altar"), ["/"]);
+}
+
+/// the lines of `metric` in an answer of `/api/charts`
+fn lines<'a>(charts: &'a Value, metric: &str) -> &'a Vec<Value> {
+    charts["charts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|chart| chart["metric"] == metric)
+        .unwrap_or_else(|| panic!("no {metric}"))["lines"]
+        .as_array()
+        .unwrap()
+}
+
+fn metrics(charts: &Value) -> Vec<&str> {
+    charts["charts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|chart| chart["metric"].as_str().unwrap())
+        .collect()
+}
+
+/// the moment of each point of an answer of `/api/charts`
+fn moments(charts: &Value) -> Vec<i64> {
+    let (from, step) = (&charts["from"], &charts["step_ms"]);
+    (0..charts["points"].as_i64().unwrap())
+        .map(|i| from.as_i64().unwrap() + i * step.as_i64().unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_machines_charts_come_in_one_answer() {
+    let router = simulated();
+    let lab = json(&router, "/api/charts?of=machine:lab&range=1h").await;
+    assert_eq!(
+        metrics(&lab),
+        ["cpu", "mem", "swap", "disk", "load", "net", "io", "temp"]
+    );
+    let moments = moments(&lab);
+    assert_eq!(moments.len(), 240);
+    assert_eq!(moments[0], START - 60 * MINUTE + 15_000);
+    assert_eq!(*moments.last().unwrap(), START);
+    for (metric, names) in [
+        ("cpu", vec!["cpu"]),
+        ("net", vec!["rx", "tx"]),
+        ("io", vec!["read", "write"]),
+    ] {
+        let lines = lines(&lab, metric);
+        let named: Vec<&Value> = lines.iter().map(|line| &line["name"]).collect();
+        assert_eq!(named, names);
+        for line in lines {
+            assert_eq!(line["values"].as_array().unwrap().len(), 240);
+        }
+    }
+
+    // a virtual machine has no sensor, and the laptop no swap
+    let oracle = json(&router, "/api/charts?of=machine:oracle-1&range=1h").await;
+    assert!(!metrics(&oracle).contains(&"temp"));
+    let laptop = json(&router, "/api/charts?of=machine:laptop-mac&range=6h").await;
+    assert!(!metrics(&laptop).contains(&"swap"));
+}
+
+#[tokio::test]
+async fn a_resting_machine_has_no_values() {
+    let router = simulated();
+    let charts = json(&router, "/api/charts?of=machine:laptop-mac&range=6h").await;
+    let asleep = brt(13, 5, 0);
+    let values = lines(&charts, "mem")[0]["values"].as_array().unwrap();
+    for (at, value) in moments(&charts).into_iter().zip(values) {
+        assert_eq!(value.is_null(), at >= asleep, "at {at}");
     }
 }
 
 #[tokio::test]
-async fn a_latency_band_leaves_out_the_node_that_cannot_reach() {
+async fn the_fleets_charts_have_a_line_per_machine() {
     let router = simulated();
-    let from_lab = json(
+    let charts = json(&router, "/api/charts?of=fleet&range=24h").await;
+    assert_eq!(charts["of"], "fleet");
+    assert_eq!(metrics(&charts), ["cpu", "mem", "disk", "load", "net"]);
+    for metric in metrics(&charts) {
+        let named: Vec<&Value> = lines(&charts, metric)
+            .iter()
+            .map(|line| &line["name"])
+            .collect();
+        assert_eq!(
+            named,
+            [
+                "altar",
+                "desktop-nixos",
+                "lab",
+                "laptop-mac",
+                "oracle-1",
+                "oracle-2"
+            ]
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_latency_line_tells_when_its_node_failed() {
+    let router = simulated();
+    let charts = json(
         &router,
-        "/api/series?of=service:oracle-2/portfolio&metric=latency&range=1h&node=lab",
-    )
-    .await;
-    let band = json(
-        &router,
-        "/api/series?of=service:oracle-2/portfolio&metric=latency&range=1h",
+        "/api/charts?of=service:oracle-2/portfolio&range=1h",
     )
     .await;
     let lost = brt(15, 21, 2);
-
-    let lab = from_lab["data"]["lines"][0]["points"].as_array().unwrap();
-    assert_eq!(from_lab["data"]["lines"][0]["name"], "lab");
-    for point in lab {
-        let at = point[0].as_i64().unwrap();
-        assert_eq!(point[1].is_null(), at >= lost, "at {at}");
+    let moments = moments(&charts);
+    let latency = lines(&charts, "latency");
+    assert_eq!(latency.len(), 4);
+    for line in latency {
+        if line["name"] != "lab" {
+            assert!(line.get("failing").is_none(), "{}", line["name"]);
+            continue;
+        }
+        for (at, value) in moments.iter().zip(line["values"].as_array().unwrap()) {
+            assert_eq!(value.is_null(), *at >= lost, "at {at}");
+        }
+        let before = moments.iter().rfind(|at| **at < lost).unwrap();
+        assert_eq!(line["failing"], serde_json::json!([[before, START]]));
     }
-    assert_eq!(band["data"]["kind"], "band");
-    for point in band["data"]["points"].as_array().unwrap() {
-        let (low, mid, high) = (point[1].as_f64(), point[2].as_f64(), point[3].as_f64());
-        assert!(low <= mid && mid <= high && low.is_some(), "{point}");
+
+    // a service without probes has nothing to chart
+    let lavalink = json(&router, "/api/charts?of=service:oracle-1/lavalink&range=1h").await;
+    assert_eq!(lavalink["charts"], serde_json::json!([]));
+}
+
+#[tokio::test]
+async fn charts_asked_for_within_a_step_share_their_grid() {
+    let router = simulated();
+    let path = "/api/charts?of=machine:lab&range=30d";
+    let first = json(&router, path).await;
+    assert_eq!(first["points"], 240);
+    assert_eq!(first["step_ms"], 3 * 60 * MINUTE);
+    seek(&router, 300.0).await;
+    assert_eq!(json(&router, path).await, first);
+}
+
+#[tokio::test]
+async fn charts_cover_the_range_a_browser_names() {
+    let router = simulated();
+    let asked = |from: i64, to: i64| format!("/api/charts?of=machine:lab&from={from}&to={to}");
+    let (from, to) = (brt(9, 0, 7), brt(12, 0, 7));
+    let charts = json(&router, &asked(from, to)).await;
+    let moments = moments(&charts);
+    let step = charts["step_ms"].as_i64().unwrap();
+    assert!((180..=250).contains(&moments.len()), "{}", moments.len());
+    assert!(moments[0] >= from && moments[0] - from < step);
+    let last = *moments.last().unwrap();
+    assert!(last <= to && to - last < step);
+    assert!(moments.iter().all(|at| at % step == 0));
+
+    let day = 24 * 60 * MINUTE;
+    for (from, to) in [
+        (START - 4 * MINUTE, START),
+        (START, START - 60 * MINUTE),
+        (START - 91 * day, START),
+        (START - 60 * MINUTE, START + 5 * MINUTE),
+        (i64::MIN, START),
+        (i64::MIN, i64::MAX),
+    ] {
+        let (status, reason) = get(&router, &asked(from, to)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{from} to {to}: {reason}");
     }
 }
 
 #[tokio::test]
-async fn a_series_that_cannot_exist_is_refused() {
+async fn a_chart_that_cannot_exist_is_refused() {
     let router = simulated();
-    for (path, status) in [
-        (
-            "/api/series?of=machine:lab&metric=latency&range=1h",
-            StatusCode::BAD_REQUEST,
-        ),
-        (
-            "/api/series?of=service:oracle-2/mail&metric=cpu&range=1h",
-            StatusCode::BAD_REQUEST,
-        ),
-        (
-            "/api/series?of=service:oracle-1/lavalink&metric=latency&range=1h",
-            StatusCode::BAD_REQUEST,
-        ),
-        (
-            "/api/series?of=lab&metric=cpu&range=1h",
-            StatusCode::BAD_REQUEST,
-        ),
+    for (query, status) in [
+        ("of=lab&range=1h", StatusCode::BAD_REQUEST),
         // a service is its machine and its name
+        ("of=service:mail&range=1h", StatusCode::BAD_REQUEST),
+        ("of=service:lab/mail&range=1h", StatusCode::NOT_FOUND),
+        ("of=machine:nowhere&range=1h", StatusCode::NOT_FOUND),
+        ("of=machine:lab", StatusCode::BAD_REQUEST),
+        ("of=machine:lab&range=2h", StatusCode::BAD_REQUEST),
+        ("of=machine:lab&from=1", StatusCode::BAD_REQUEST),
         (
-            "/api/series?of=service:mail&metric=latency&range=1h",
+            "of=machine:lab&range=1h&from=1&to=2",
             StatusCode::BAD_REQUEST,
-        ),
-        (
-            "/api/series?of=service:lab/mail&metric=latency&range=1h",
-            StatusCode::NOT_FOUND,
-        ),
-        (
-            "/api/series?of=machine:lab&metric=cpu",
-            StatusCode::BAD_REQUEST,
-        ),
-        (
-            "/api/series?of=machine:nowhere&metric=cpu&range=1h",
-            StatusCode::NOT_FOUND,
-        ),
-        (
-            "/api/series?of=service:oracle-2/mail&metric=latency&range=1h&node=laptop-mac",
-            StatusCode::NOT_FOUND,
         ),
     ] {
-        assert_eq!(get(&router, path).await.0, status, "{path}");
+        let path = format!("/api/charts?{query}");
+        assert_eq!(get(&router, &path).await.0, status, "{query}");
     }
+}
+
+#[tokio::test]
+async fn trends_are_a_day_in_half_hours() {
+    let router = simulated();
+    let trends = json(&router, "/api/trends").await;
+    let half_hour = 30 * MINUTE;
+    assert_eq!(trends["step_ms"], half_hour);
+    // it is 15:42, so the last bucket began at 15:30
+    assert_eq!(trends["from"], brt(15, 30, 0) - 47 * half_hour);
+    let lists = |item: &Value, keys: &[&str]| {
+        for key in keys {
+            assert_eq!(item[key].as_array().unwrap().len(), 48, "{key}");
+        }
+    };
+    for machine in trends["machines"].as_array().unwrap() {
+        lists(machine, &["up", "cpu", "mem", "net"]);
+    }
+    for service in trends["services"].as_array().unwrap() {
+        lists(service, &["up", "latency"]);
+    }
+    let last = |item: &Value, key: &str| item[key][47].as_f64();
+
+    let laptop = named(&trends["machines"], "laptop-mac");
+    assert_eq!(last(laptop, "up"), Some(0.0));
+    assert_eq!(last(laptop, "cpu"), None);
+    // one of portfolio's four probes fails from one of four nodes
+    let portfolio = named(&trends["services"], "portfolio");
+    assert_eq!(last(portfolio, "up"), Some(0.9375));
+    assert!(last(portfolio, "latency").is_some());
+    // lavalink has a unit and no probes, norn neither
+    assert_eq!(
+        last(named(&trends["services"], "lavalink"), "up"),
+        Some(0.0)
+    );
+    assert_eq!(last(named(&trends["services"], "norn"), "up"), None);
 }
 
 fn texts(page: &Value) -> Vec<String> {
@@ -469,7 +619,7 @@ fn kinds(detail: &Value) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn an_alert_shows_its_timeline_and_its_series() {
+async fn an_alert_shows_its_timeline_and_its_chart() {
     let router = simulated();
     let id = json(&router, "/api/alerts").await[0]["id"]
         .as_str()
@@ -485,9 +635,9 @@ async fn an_alert_shows_its_timeline_and_its_series() {
         [["pending"; 4].as_slice(), &["firing"; 4], &["notified"]].concat()
     );
     assert_eq!(firing["timeline"][8]["by"], "oracle-2");
-    assert_eq!(firing["series"]["of"]["machine"], "oracle-1");
-    assert_eq!(firing["series"]["metric"], "mem");
-    assert_eq!(firing["series"]["to"], START);
+    assert_eq!(firing["chart"]["of"]["machine"], "oracle-1");
+    assert_eq!(metrics(&firing["chart"]), ["mem"]);
+    assert_eq!(*moments(&firing["chart"]).last().unwrap(), START);
 
     seek(&router, settled()).await;
     let resolved = json(&router, &path).await;
@@ -506,7 +656,7 @@ async fn an_alert_shows_its_timeline_and_its_series() {
 async fn hello_answers_and_unknown_routes_do_not() {
     let router = simulated();
     let hello = json(&router, "/api/hello").await;
-    assert_eq!(hello["schema"], 2);
+    assert_eq!(hello["schema"], 3);
     assert_eq!(get(&router, "/api/nothing").await.0, StatusCode::NOT_FOUND);
 }
 
@@ -545,13 +695,11 @@ async fn a_name_on_two_machines_is_two_services() {
     );
 
     // each derp charts its own probe
-    let band =
-        |machine: &str| format!("/api/series?of=service:{machine}/derp&metric=latency&range=1h");
-    let one = json(&router, &band("oracle-1")).await;
-    let two = json(&router, &band("oracle-2")).await;
+    let one = json(&router, "/api/charts?of=service:oracle-1/derp&range=1h").await;
+    let two = json(&router, "/api/charts?of=service:oracle-2/derp&range=1h").await;
     assert_eq!(one["of"]["service"]["machine"], "oracle-1");
     assert_eq!(two["of"]["service"]["machine"], "oracle-2");
-    assert_ne!(one["data"], two["data"]);
+    assert_ne!(one["charts"], two["charts"]);
 
     // and logs its own machine's lines
     for machine in ["oracle-1", "oracle-2"] {

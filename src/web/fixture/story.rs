@@ -13,7 +13,10 @@ use super::{
     fleet::{MACHINES, MachineSpec, NODES, ProbeSpec, ServiceSpec},
     signal::{hash, knots, wobble},
 };
-use crate::web::wire::{Metric, Severity, UnitState};
+use crate::web::{
+    grid::Unit,
+    wire::{Metric, Severity, UnitState},
+};
 
 pub const SECOND: i64 = 1_000;
 pub const MINUTE: i64 = 60 * SECOND;
@@ -146,6 +149,12 @@ struct Levels {
     load: (f64, f64),
     /// bytes per second received and sent
     net: (f64, f64),
+    /// bytes per second read and written
+    io: (f64, f64),
+    /// unset without swap
+    swap: Option<(f64, f64)>,
+    /// degrees Celsius; unset without a sensor, as on a virtual machine
+    temp: Option<(f64, f64)>,
 }
 
 fn levels(machine: &str) -> Levels {
@@ -156,6 +165,9 @@ fn levels(machine: &str) -> Levels {
             disk: 0.411,
             load: (2.1, 0.7),
             net: (260e3, 190e3),
+            io: (1_400e3, 2_600e3),
+            swap: Some((0.42, 0.03)),
+            temp: Some((58.0, 9.0)),
         },
         "desktop-nixos" => Levels {
             cpu: (0.07, 0.04),
@@ -163,6 +175,9 @@ fn levels(machine: &str) -> Levels {
             disk: 0.382,
             load: (0.6, 0.3),
             net: (90e3, 40e3),
+            io: (300e3, 500e3),
+            swap: Some((0.02, 0.01)),
+            temp: Some((41.0, 4.0)),
         },
         "lab" => Levels {
             cpu: (0.11, 0.05),
@@ -170,6 +185,9 @@ fn levels(machine: &str) -> Levels {
             disk: 0.326,
             load: (1.6, 0.8),
             net: (320e3, 210e3),
+            io: (900e3, 1_800e3),
+            swap: Some((0.08, 0.02)),
+            temp: Some((47.0, 5.0)),
         },
         "laptop-mac" => Levels {
             cpu: (0.09, 0.05),
@@ -177,6 +195,9 @@ fn levels(machine: &str) -> Levels {
             disk: 0.553,
             load: (1.2, 0.5),
             net: (120e3, 60e3),
+            io: (400e3, 700e3),
+            swap: None,
+            temp: Some((44.0, 6.0)),
         },
         "oracle-1" => Levels {
             cpu: (0.19, 0.09),
@@ -184,6 +205,9 @@ fn levels(machine: &str) -> Levels {
             disk: 0.472,
             load: (0.85, 0.5),
             net: (820e3, 2100e3),
+            io: (250e3, 900e3),
+            swap: Some((0.03, 0.01)),
+            temp: None,
         },
         _ => Levels {
             cpu: (0.08, 0.04),
@@ -191,6 +215,9 @@ fn levels(machine: &str) -> Levels {
             disk: 0.0,
             load: (0.4, 0.3),
             net: (380e3, 610e3),
+            io: (180e3, 1_100e3),
+            swap: Some((0.05, 0.01)),
+            temp: None,
         },
     }
 }
@@ -245,35 +272,41 @@ fn seed(machine: &MachineSpec, metric: u64) -> u64 {
     index * 16 + metric
 }
 
-/// `metric` of `machine` at `at`, whether or not it was up
+/// `metric` of `machine` at `at`, whether or not it was up: a value for each
+/// of its lines, none for what the machine does not have
 pub fn metric(machine: &MachineSpec, metric: Metric, at: i64) -> Vec<f64> {
     let levels = levels(machine.name);
     let around = |(level, spread): (f64, f64), n| level + spread * wobble(seed(machine, n), at);
+    // bytes per second, which wander more than anything
+    let bytes =
+        |level: f64, least: f64, n| (level * (1.0 + 0.6 * wobble(seed(machine, n), at))).max(least);
     let busy = machine.name == "lab" && benchmarking(at);
     let thrash = machine.name == "oracle-1" && thrashing(at);
-    match metric {
+    let values = match metric {
         Metric::Cpu => {
             let cpu = match (busy, thrash) {
                 (true, _) => around((0.84, 0.06), 0),
                 (_, true) => around(levels.cpu, 0) + 0.34,
                 _ => around(levels.cpu, 0),
             };
-            vec![round(cpu.clamp(0.01, 0.99), 4)]
+            vec![cpu.clamp(0.01, 0.99)]
         }
-        Metric::Mem => {
-            let mem = match machine.name {
-                "oracle-1" => oracle_1_mem(at) + levels.mem.1 * wobble(seed(machine, 1), at),
-                "lab" if busy => around((0.61, 0.02), 1),
-                _ => around(levels.mem, 1),
-            };
-            vec![round(mem.clamp(0.0, 1.0), 4)]
-        }
+        Metric::Mem => vec![match machine.name {
+            "oracle-1" => oracle_1_mem(at) + levels.mem.1 * wobble(seed(machine, 1), at),
+            "lab" if busy => around((0.61, 0.02), 1),
+            _ => around(levels.mem, 1),
+        }],
+        Metric::Swap => levels
+            .swap
+            .map(|swap| around(swap, 6).max(0.0))
+            .into_iter()
+            .collect(),
         Metric::Disk => {
             let base = match machine.name {
                 "oracle-2" => oracle_2_disk(at),
                 _ => levels.disk,
             };
-            vec![round(base + 0.0004 * wobble(seed(machine, 2), at), 4)]
+            vec![base + 0.0004 * wobble(seed(machine, 2), at)]
         }
         Metric::Load => {
             let load = match (busy, thrash) {
@@ -281,32 +314,33 @@ pub fn metric(machine: &MachineSpec, metric: Metric, at: i64) -> Vec<f64> {
                 (_, true) => around(levels.load, 3) + 2.1,
                 _ => around(levels.load, 3),
             };
-            vec![round(load.max(0.02), 2)]
+            vec![load.max(0.02)]
         }
         Metric::Net => {
             let (rx, tx) = match busy {
                 true => (14_000e3, 9_000e3),
                 false => levels.net,
             };
-            vec![
-                round(
-                    (rx * (1.0 + 0.6 * wobble(seed(machine, 4), at))).max(5e3),
-                    0,
-                ),
-                round(
-                    (tx * (1.0 + 0.6 * wobble(seed(machine, 5), at))).max(5e3),
-                    0,
-                ),
-            ]
+            vec![bytes(rx, 5e3, 4), bytes(tx, 5e3, 5)]
         }
+        Metric::Io => {
+            let (read, write) = match busy {
+                true => (60_000e3, 24_000e3),
+                false => levels.io,
+            };
+            vec![bytes(read, 0.0, 7), bytes(write, 0.0, 8)]
+        }
+        Metric::Temp => levels
+            .temp
+            .map(|temp| around(temp, 9) + if busy { 26.0 } else { 0.0 })
+            .into_iter()
+            .collect(),
         Metric::Latency => vec![],
-    }
-}
-
-/// `value` to `digits` decimals, as precise as a dashboard reads it
-fn round(value: f64, digits: i32) -> f64 {
-    let scale = 10_f64.powi(digits);
-    (value * scale).round() / scale
+    };
+    values
+        .into_iter()
+        .map(|value| Unit::of(metric).round(value))
+        .collect()
 }
 
 /// the state of a registry service's unit, and since when, while its
@@ -342,9 +376,6 @@ const FAULTS: [Fault; 1] = [Fault {
     from: LAB_PROBE_FAILS,
     to: LAB_PROBE_OK,
 }];
-
-/// how long a failed probe takes: its timeout
-pub const TIMEOUT_MS: f64 = 10_000.0;
 
 /// whether `node` reaches `probe` at `at`, and since when it has or has not
 pub fn reach(probe: &ProbeSpec, node: &str, at: i64) -> (bool, i64) {
@@ -384,10 +415,7 @@ pub fn latency(service: &ServiceSpec, index: usize, node: &str, at: i64) -> Opti
         true => base * 2.0 * hash(seed ^ 0x5a5a, at / STEP),
         false => 0.0,
     };
-    Some(round(
-        (base * (1.0 + 0.25 * wobble(seed, at)) + spike).max(0.2),
-        2,
-    ))
+    Some(Unit::Millis.round((base * (1.0 + 0.25 * wobble(seed, at)) + spike).max(0.2)))
 }
 
 /// when the certificate `probe` is served expires: derp's lapses unless

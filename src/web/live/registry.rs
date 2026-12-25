@@ -129,7 +129,9 @@ impl Registry {
         {
             let id = ServiceId { name, machine };
             if services.contains_key(&id) {
-                bail!("{id} is registered twice, but a machine runs at most one service of each name");
+                bail!(
+                    "{id} is registered twice, but a machine runs at most one service of each name"
+                );
             }
             services.insert(id, entry);
         }

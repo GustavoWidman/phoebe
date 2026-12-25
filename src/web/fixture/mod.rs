@@ -34,15 +34,16 @@ use self::{
     story::{HISTORY, HOUR, STEP},
 };
 use super::{
+    feed::Feed,
     push::{Push, endpoint_hash},
-    query::{LogPageQuery, LogQuery, Refusal, SeriesQuery},
+    query::{ChartsQuery, LogPageQuery, LogQuery, Refusal},
     session::{Key, Sessions},
     signin::Signin,
     site::{self, Access, Settings},
     source::Source,
     whois::{CAPABILITY, Peer, Whois},
     wire::{
-        Alert, AlertDetail, AlertId, FixtureClock, LogEvent, LogPage, PushView, Series, Snapshot,
+        Alert, AlertDetail, AlertId, Charts, FixtureClock, LogEvent, LogPage, PushView, Trends,
     },
 };
 
@@ -54,7 +55,7 @@ pub const PUSH_SUBSCRIBED: &str = "https://web.push.apple.com/QGxfixture-iphone"
 
 pub struct Fixture {
     clock: Mutex<Clock>,
-    fleet: watch::Sender<Arc<Snapshot>>,
+    feed: Arc<Feed>,
     /// tails look again after every move
     moved: watch::Sender<()>,
 }
@@ -86,7 +87,7 @@ impl Fixture {
                 set: Instant::now(),
                 speed: speed.max(0.0),
             }),
-            fleet: watch::Sender::new(Arc::new(world::snapshot(START))),
+            feed: Feed::new(world::snapshot(START)),
             moved: watch::Sender::new(()),
         })
     }
@@ -157,12 +158,12 @@ impl Fixture {
                     .until_next_step()
                     .unwrap_or(Duration::from_secs(3_600));
                 tokio::select! {
-                    () = tokio::time::sleep(wait) => {}
+                    () = tokio::time::sleep(wait) => fixture.publish(),
+                    // the seek published the moment it moved to
                     changed = moved.changed() => if changed.is_err() {
                         return;
                     },
                 }
-                fixture.publish();
             }
         });
     }
@@ -191,18 +192,11 @@ impl Fixture {
     }
 
     fn publish(&self) {
-        let snapshot = world::snapshot(self.moment());
-        self.fleet.send_if_modified(|published| {
-            let changed = **published != snapshot;
-            if changed {
-                *published = Arc::new(snapshot);
-            }
-            changed
-        });
+        self.feed.publish(world::snapshot(self.moment()));
     }
 
-    pub fn fleet(&self) -> watch::Receiver<Arc<Snapshot>> {
-        self.fleet.subscribe()
+    pub fn feed(&self) -> &Arc<Feed> {
+        &self.feed
     }
 
     /// moves the timeline to `t` seconds, or keeps it where it is, and runs
@@ -247,8 +241,12 @@ impl Fixture {
             .with_state(self.clone())
     }
 
-    pub fn series(&self, query: &SeriesQuery) -> Result<Series, Refusal> {
-        world::series_at(query, self.moment())
+    pub fn trends(&self) -> Trends {
+        world::trends(self.moment())
+    }
+
+    pub fn charts(&self, query: &ChartsQuery) -> Result<Charts, Refusal> {
+        world::charts(query, self.moment())
     }
 
     pub fn alerts(&self, range: i64) -> Vec<Alert> {

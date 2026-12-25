@@ -4,7 +4,7 @@
 use serde_json::{Value, json};
 
 use super::Recorded;
-use crate::web::live::{registry::Registry, snapshot};
+use crate::web::live::{registry::Registry, snapshot::Memory};
 
 /// the recorded fleet, and derp a second time, on oracle-1, probing the
 /// same target as the derp on oracle-2
@@ -79,7 +79,12 @@ fn a_service_runs_on_a_machine_of_the_fleet() {
 fn a_service_reads_the_series_of_its_own_machine() {
     let recorded = Recorded::load();
     let registry = Registry::parse(fleet().to_string().as_bytes()).unwrap();
-    let snapshot = snapshot::build(&registry, &recorded.answers(), recorded.now, Vec::new());
+    let snapshot = recorded.tick(
+        &registry,
+        &recorded.answers(),
+        recorded.now,
+        &mut Memory::default(),
+    );
     let derp = |machine: &str| {
         snapshot
             .services

@@ -5,7 +5,7 @@
       "https://oracle-1.tail4a3ea.ts.net:45731"
     ],
     "build": "4f2a9c1e07b3",
-    "schema": 2
+    "schema": 3
   },
   "signin": {
     "key": {
@@ -34,9 +34,76 @@
   },
   "stream": [
     {
-      "kind": "snapshot",
-      "schema": 2,
+      "kind": "pulse",
       "at": 1795632120000,
+      "machines": {
+        "altar": {
+          "cpu": 0.1471,
+          "mem": 0.6801,
+          "disk": 0.4111,
+          "swap": 0.3982,
+          "load1": 1.74,
+          "rx": 375743.0,
+          "tx": 235905.0,
+          "read": 1779427.0,
+          "write": 2087651.0,
+          "temp": 61.1
+        },
+        "lab": {
+          "cpu": 0.8311,
+          "mem": 0.6204,
+          "disk": 0.3259,
+          "swap": 0.0791,
+          "load1": 14.05,
+          "rx": 10090631.0,
+          "tx": 5932632.0,
+          "read": 43084996.0,
+          "write": 22667709.0,
+          "temp": 76.8
+        },
+        "oracle-1": {
+          "cpu": 0.1693,
+          "mem": 0.6094,
+          "disk": 0.4722,
+          "swap": 0.031,
+          "load1": 1.26,
+          "rx": 534862.0,
+          "tx": 2823112.0,
+          "read": 162114.0,
+          "write": 1089611.0
+        },
+        "oracle-2": {
+          "cpu": 0.1134,
+          "mem": 0.4338,
+          "disk": 0.7083,
+          "swap": 0.0521,
+          "load1": 0.61,
+          "rx": 253590.0,
+          "tx": 648857.0,
+          "read": 145229.0,
+          "write": 1125500.0
+        }
+      },
+      "latency": {
+        "lab/nfs": 14.1,
+        "lab/rustfs": 14.1,
+        "lab/taproot": 12.6,
+        "oracle-1/derp": 14.0,
+        "oracle-1/heimdall": 16.2,
+        "oracle-1/niks3": 19.9,
+        "oracle-1/teamspeak6": 13.9,
+        "oracle-2/adguard": 14.1,
+        "oracle-2/copyparty": 16.8,
+        "oracle-2/derp": 14.5,
+        "oracle-2/mail": 17.7,
+        "oracle-2/mcsmanager": 21.7,
+        "oracle-2/portfolio": 12.8,
+        "oracle-2/tailscale-proxy": 13.7
+      }
+    },
+    {
+      "kind": "fleet",
+      "schema": 3,
       "served_by": "lab",
       "nodes": [
         {
@@ -83,16 +150,17 @@
             "kind": "up",
             "since": 1794674520000,
             "booted_at": 1794674520000,
-            "vitals": {
-              "cpu": 0.1471,
-              "mem": 0.6801,
-              "disk": 0.4111,
-              "load1": 1.74
-            },
             "units": {
               "active": 87,
               "failed": []
-            }
+            },
+            "volumes": [
+              {
+                "mount": "/",
+                "bytes": 1000000000000,
+                "used": 0.411
+              }
+            ]
           }
         },
         {
@@ -124,16 +192,22 @@
             "kind": "up",
             "since": 1795045320000,
             "booted_at": 1795045320000,
-            "vitals": {
-              "cpu": 0.8311,
-              "mem": 0.6204,
-              "disk": 0.3259,
-              "load1": 14.05
-            },
             "units": {
               "active": 198,
               "failed": []
-            }
+            },
+            "volumes": [
+              {
+                "mount": "/",
+                "bytes": 2000000000000,
+                "used": 0.326
+              },
+              {
+                "mount": "/mnt/archive",
+                "bytes": 4000000000000,
+                "used": 0.618
+              }
+            ]
           }
         },
         {
@@ -165,12 +239,6 @@
             "kind": "up",
             "since": 1793630520000,
             "booted_at": 1793630520000,
-            "vitals": {
-              "cpu": 0.1693,
-              "mem": 0.6094,
-              "disk": 0.4722,
-              "load1": 1.26
-            },
             "units": {
               "active": 213,
               "failed": [
@@ -179,7 +247,14 @@
                   "since": 1795629510000
                 }
               ]
-            }
+            },
+            "volumes": [
+              {
+                "mount": "/",
+                "bytes": 200000000000,
+                "used": 0.472
+              }
+            ]
           }
         },
         {
@@ -196,16 +271,17 @@
             "kind": "up",
             "since": 1793630520000,
             "booted_at": 1793630520000,
-            "vitals": {
-              "cpu": 0.1134,
-              "mem": 0.4338,
-              "disk": 0.7083,
-              "load1": 0.61
-            },
             "units": {
               "active": 231,
               "failed": []
-            }
+            },
+            "volumes": [
+              {
+                "mount": "/",
+                "bytes": 200000000000,
+                "used": 0.708
+              }
+            ]
           }
         }
       ],
@@ -228,25 +304,21 @@
                 {
                   "node": "altar",
                   "ok": true,
-                  "latency_ms": 23.69,
                   "since": 1794674520000
                 },
                 {
                   "node": "lab",
                   "ok": true,
-                  "latency_ms": 25.72,
                   "since": 1795045320000
                 },
                 {
                   "node": "oracle-1",
                   "ok": true,
-                  "latency_ms": 2.54,
                   "since": 1793630520000
                 },
                 {
                   "node": "oracle-2",
                   "ok": true,
-                  "latency_ms": 0.85,
                   "since": 1793630520000
                 }
               ]
@@ -260,25 +332,21 @@
                 {
                   "node": "altar",
                   "ok": true,
-                  "latency_ms": 26.57,
                   "since": 1794674520000
                 },
                 {
                   "node": "lab",
                   "ok": true,
-                  "latency_ms": 25.28,
                   "since": 1795045320000
                 },
                 {
                   "node": "oracle-1",
                   "ok": true,
-                  "latency_ms": 2.42,
                   "since": 1793630520000
                 },
                 {
                   "node": "oracle-2",
                   "ok": true,
-                  "latency_ms": 1.61,
                   "since": 1793630520000
                 }
               ]
@@ -304,25 +372,21 @@
                 {
                   "node": "altar",
                   "ok": true,
-                  "latency_ms": 34.86,
                   "since": 1794674520000
                 },
                 {
                   "node": "lab",
                   "ok": true,
-                  "latency_ms": 26.64,
                   "since": 1795045320000
                 },
                 {
                   "node": "oracle-1",
                   "ok": true,
-                  "latency_ms": 6.89,
                   "since": 1793630520000
                 },
                 {
                   "node": "oracle-2",
                   "ok": true,
-                  "latency_ms": 5.49,
                   "since": 1793630520000
                 }
               ]
@@ -348,25 +412,21 @@
                 {
                   "node": "altar",
                   "ok": true,
-                  "latency_ms": 26.11,
                   "since": 1794674520000
                 },
                 {
                   "node": "lab",
                   "ok": true,
-                  "latency_ms": 27.69,
                   "since": 1795045320000
                 },
                 {
                   "node": "oracle-1",
                   "ok": true,
-                  "latency_ms": 1.01,
                   "since": 1793630520000
                 },
                 {
                   "node": "oracle-2",
                   "ok": true,
-                  "latency_ms": 1.83,
                   "since": 1793630520000
                 }
               ]
@@ -392,25 +452,21 @@
                 {
                   "node": "altar",
                   "ok": true,
-                  "latency_ms": 26.11,
                   "since": 1794674520000
                 },
                 {
                   "node": "lab",
                   "ok": true,
-                  "latency_ms": 27.69,
                   "since": 1795045320000
                 },
                 {
                   "node": "oracle-1",
                   "ok": true,
-                  "latency_ms": 2.9,
                   "since": 1793630520000
                 },
                 {
                   "node": "oracle-2",
                   "ok": true,
-                  "latency_ms": 0.64,
                   "since": 1793630520000
                 }
               ]
@@ -436,25 +492,21 @@
                 {
                   "node": "altar",
                   "ok": true,
-                  "latency_ms": 31.77,
                   "since": 1794674520000
                 },
                 {
                   "node": "lab",
                   "ok": true,
-                  "latency_ms": 27.36,
                   "since": 1795045320000
                 },
                 {
                   "node": "oracle-1",
                   "ok": true,
-                  "latency_ms": 3.15,
                   "since": 1793630520000
                 },
                 {
                   "node": "oracle-2",
                   "ok": true,
-                  "latency_ms": 5.01,
                   "since": 1793630520000
                 }
               ]
@@ -491,25 +543,21 @@
                 {
                   "node": "altar",
                   "ok": true,
-                  "latency_ms": 27.8,
                   "since": 1794674520000
                 },
                 {
                   "node": "lab",
                   "ok": true,
-                  "latency_ms": 29.48,
                   "since": 1795045320000
                 },
                 {
                   "node": "oracle-1",
                   "ok": true,
-                  "latency_ms": 5.36,
                   "since": 1793630520000
                 },
                 {
                   "node": "oracle-2",
                   "ok": true,
-                  "latency_ms": 2.2,
                   "since": 1793630520000
                 }
               ]
@@ -523,25 +571,21 @@
                 {
                   "node": "altar",
                   "ok": true,
-                  "latency_ms": 22.94,
                   "since": 1794674520000
                 },
                 {
                   "node": "lab",
                   "ok": true,
-                  "latency_ms": 31.72,
                   "since": 1795045320000
                 },
                 {
                   "node": "oracle-1",
                   "ok": true,
-                  "latency_ms": 4.1,
                   "since": 1793630520000
                 },
                 {
                   "node": "oracle-2",
                   "ok": true,
-                  "latency_ms": 2.3,
                   "since": 1793630520000
                 }
               ]
@@ -555,25 +599,21 @@
                 {
                   "node": "altar",
                   "ok": true,
-                  "latency_ms": 29.91,
                   "since": 1794674520000
                 },
                 {
                   "node": "lab",
                   "ok": true,
-                  "latency_ms": 26.92,
                   "since": 1795045320000
                 },
                 {
                   "node": "oracle-1",
                   "ok": true,
-                  "latency_ms": 4.4,
                   "since": 1793630520000
                 },
                 {
                   "node": "oracle-2",
                   "ok": true,
-                  "latency_ms": 2.75,
                   "since": 1793630520000
                 }
               ]
@@ -599,25 +639,21 @@
                 {
                   "node": "altar",
                   "ok": true,
-                  "latency_ms": 31.68,
                   "since": 1794674520000
                 },
                 {
                   "node": "lab",
                   "ok": true,
-                  "latency_ms": 31.3,
                   "since": 1795045320000
                 },
                 {
                   "node": "oracle-1",
                   "ok": true,
-                  "latency_ms": 12.14,
                   "since": 1793630520000
                 },
                 {
                   "node": "oracle-2",
                   "ok": true,
-                  "latency_ms": 5.64,
                   "since": 1793630520000
                 }
               ]
@@ -643,25 +679,21 @@
                 {
                   "node": "altar",
                   "ok": true,
-                  "latency_ms": 0.93,
                   "since": 1794674520000
                 },
                 {
                   "node": "lab",
                   "ok": true,
-                  "latency_ms": 0.57,
                   "since": 1795045320000
                 },
                 {
                   "node": "oracle-1",
                   "ok": true,
-                  "latency_ms": 27.17,
                   "since": 1793630520000
                 },
                 {
                   "node": "oracle-2",
                   "ok": true,
-                  "latency_ms": 29.22,
                   "since": 1793630520000
                 }
               ]
@@ -687,25 +719,21 @@
                 {
                   "node": "altar",
                   "ok": true,
-                  "latency_ms": 34.97,
                   "since": 1794674520000
                 },
                 {
                   "node": "lab",
                   "ok": true,
-                  "latency_ms": 33.62,
                   "since": 1795045320000
                 },
                 {
                   "node": "oracle-1",
                   "ok": true,
-                  "latency_ms": 4.99,
                   "since": 1793630520000
                 },
                 {
                   "node": "oracle-2",
                   "ok": true,
-                  "latency_ms": 6.1,
                   "since": 1793630520000
                 }
               ]
@@ -751,25 +779,21 @@
                 {
                   "node": "altar",
                   "ok": true,
-                  "latency_ms": 32.61,
                   "since": 1794674520000
                 },
                 {
                   "node": "lab",
                   "ok": false,
-                  "latency_ms": 10000.0,
                   "since": 1795630862000
                 },
                 {
                   "node": "oracle-1",
                   "ok": true,
-                  "latency_ms": 4.83,
                   "since": 1793630520000
                 },
                 {
                   "node": "oracle-2",
                   "ok": true,
-                  "latency_ms": 3.46,
                   "since": 1793630520000
                 }
               ]
@@ -783,25 +807,21 @@
                 {
                   "node": "altar",
                   "ok": true,
-                  "latency_ms": 53.11,
                   "since": 1794674520000
                 },
                 {
                   "node": "lab",
                   "ok": true,
-                  "latency_ms": 26.08,
                   "since": 1795045320000
                 },
                 {
                   "node": "oracle-1",
                   "ok": true,
-                  "latency_ms": 5.24,
                   "since": 1793630520000
                 },
                 {
                   "node": "oracle-2",
                   "ok": true,
-                  "latency_ms": 4.02,
                   "since": 1793630520000
                 }
               ]
@@ -815,25 +835,21 @@
                 {
                   "node": "altar",
                   "ok": true,
-                  "latency_ms": 33.85,
                   "since": 1794674520000
                 },
                 {
                   "node": "lab",
                   "ok": true,
-                  "latency_ms": 34.25,
                   "since": 1795045320000
                 },
                 {
                   "node": "oracle-1",
                   "ok": true,
-                  "latency_ms": 6.33,
                   "since": 1793630520000
                 },
                 {
                   "node": "oracle-2",
                   "ok": true,
-                  "latency_ms": 4.31,
                   "since": 1793630520000
                 }
               ]
@@ -847,25 +863,21 @@
                 {
                   "node": "altar",
                   "ok": true,
-                  "latency_ms": 31.48,
                   "since": 1794674520000
                 },
                 {
                   "node": "lab",
                   "ok": true,
-                  "latency_ms": 29.18,
                   "since": 1795045320000
                 },
                 {
                   "node": "oracle-1",
                   "ok": true,
-                  "latency_ms": 6.3,
                   "since": 1793630520000
                 },
                 {
                   "node": "oracle-2",
                   "ok": true,
-                  "latency_ms": 12.75,
                   "since": 1793630520000
                 }
               ]
@@ -902,25 +914,21 @@
                 {
                   "node": "altar",
                   "ok": true,
-                  "latency_ms": 1.35,
                   "since": 1794674520000
                 },
                 {
                   "node": "lab",
                   "ok": true,
-                  "latency_ms": 1.42,
                   "since": 1795045320000
                 },
                 {
                   "node": "oracle-1",
                   "ok": true,
-                  "latency_ms": 26.77,
                   "since": 1793630520000
                 },
                 {
                   "node": "oracle-2",
                   "ok": true,
-                  "latency_ms": 27.82,
                   "since": 1793630520000
                 }
               ]
@@ -942,25 +950,21 @@
                 {
                   "node": "altar",
                   "ok": true,
-                  "latency_ms": 25.15,
                   "since": 1794674520000
                 },
                 {
                   "node": "lab",
                   "ok": true,
-                  "latency_ms": 23.5,
                   "since": 1795045320000
                 },
                 {
                   "node": "oracle-1",
                   "ok": true,
-                  "latency_ms": 3.79,
                   "since": 1793630520000
                 },
                 {
                   "node": "oracle-2",
                   "ok": true,
-                  "latency_ms": 2.55,
                   "since": 1793630520000
                 }
               ]
@@ -986,25 +990,21 @@
                 {
                   "node": "altar",
                   "ok": true,
-                  "latency_ms": 1.87,
                   "since": 1794674520000
                 },
                 {
                   "node": "lab",
                   "ok": true,
-                  "latency_ms": 1.84,
                   "since": 1795045320000
                 },
                 {
                   "node": "oracle-1",
                   "ok": true,
-                  "latency_ms": 30.34,
                   "since": 1793630520000
                 },
                 {
                   "node": "oracle-2",
                   "ok": true,
-                  "latency_ms": 23.25,
                   "since": 1793630520000
                 }
               ]
@@ -1030,25 +1030,21 @@
                 {
                   "node": "altar",
                   "ok": true,
-                  "latency_ms": 26.24,
                   "since": 1794674520000
                 },
                 {
                   "node": "lab",
                   "ok": true,
-                  "latency_ms": 25.92,
                   "since": 1795045320000
                 },
                 {
                   "node": "oracle-1",
                   "ok": true,
-                  "latency_ms": 1.42,
                   "since": 1793630520000
                 },
                 {
                   "node": "oracle-2",
                   "ok": true,
-                  "latency_ms": 1.94,
                   "since": 1793630520000
                 }
               ]
@@ -1157,223 +1153,689 @@
             "severity": "page"
           }
         }
-      ]
+      ],
+      "pulse": {
+        "at": 1795632120000,
+        "machines": {
+          "altar": {
+            "cpu": 0.1471,
+            "mem": 0.6801,
+            "disk": 0.4111,
+            "swap": 0.3982,
+            "load1": 1.74,
+            "rx": 375743.0,
+            "tx": 235905.0,
+            "read": 1779427.0,
+            "write": 2087651.0,
+            "temp": 61.1
+          },
+          "lab": {
+            "cpu": 0.8311,
+            "mem": 0.6204,
+            "disk": 0.3259,
+            "swap": 0.0791,
+            "load1": 14.05,
+            "rx": 10090631.0,
+            "tx": 5932632.0,
+            "read": 43084996.0,
+            "write": 22667709.0,
+            "temp": 76.8
+          },
+          "oracle-1": {
+            "cpu": 0.1693,
+            "mem": 0.6094,
+            "disk": 0.4722,
+            "swap": 0.031,
+            "load1": 1.26,
+            "rx": 534862.0,
+            "tx": 2823112.0,
+            "read": 162114.0,
+            "write": 1089611.0
+          },
+          "oracle-2": {
+            "cpu": 0.1134,
+            "mem": 0.4338,
+            "disk": 0.7083,
+            "swap": 0.0521,
+            "load1": 0.61,
+            "rx": 253590.0,
+            "tx": 648857.0,
+            "read": 145229.0,
+            "write": 1125500.0
+          }
+        },
+        "latency": {
+          "lab/nfs": 14.1,
+          "lab/rustfs": 14.1,
+          "lab/taproot": 12.6,
+          "oracle-1/derp": 14.0,
+          "oracle-1/heimdall": 16.2,
+          "oracle-1/niks3": 19.9,
+          "oracle-1/teamspeak6": 13.9,
+          "oracle-2/adguard": 14.1,
+          "oracle-2/copyparty": 16.8,
+          "oracle-2/derp": 14.5,
+          "oracle-2/mail": 17.7,
+          "oracle-2/mcsmanager": 21.7,
+          "oracle-2/portfolio": 12.8,
+          "oracle-2/tailscale-proxy": 13.7
+        }
+      }
+    },
+    {
+      "kind": "change",
+      "nodes": [
+        {
+          "name": "altar",
+          "prometheus": true,
+          "loki": true,
+          "alertmanager": true,
+          "blackbox": true
+        },
+        {
+          "name": "lab",
+          "prometheus": true,
+          "loki": true,
+          "alertmanager": true,
+          "blackbox": true
+        },
+        {
+          "name": "oracle-1",
+          "prometheus": true,
+          "loki": true,
+          "alertmanager": true,
+          "blackbox": true
+        },
+        {
+          "name": "oracle-2",
+          "prometheus": true,
+          "loki": true,
+          "alertmanager": true,
+          "blackbox": true
+        }
+      ],
+      "machines": [
+        {
+          "name": "desktop-nixos",
+          "os": "nixos",
+          "always_on": false,
+          "hardware": {
+            "arch": "x86_64",
+            "cores": 16,
+            "mem_bytes": 34359738368,
+            "disk_bytes": 1000000000000
+          },
+          "state": {
+            "kind": "resting",
+            "since": 1795572600000
+          }
+        }
+      ],
+      "services": [
+        {
+          "name": "adguard",
+          "machine": "oracle-2",
+          "unit": {
+            "name": "adguardhome.service",
+            "state": "active",
+            "since": 1793630520000
+          },
+          "probes": [
+            {
+              "kind": "http",
+              "target": "https://dns.r3dlust.com/dns-query?dns=AAABAAABAAAAAAAAB2V4YW1wbGUDY29tAAABAAE",
+              "tls": true,
+              "cert_expires_at": 1800123548652,
+              "views": [
+                {
+                  "node": "altar",
+                  "ok": true,
+                  "since": 1794674520000
+                },
+                {
+                  "node": "lab",
+                  "ok": true,
+                  "since": 1795045320000
+                },
+                {
+                  "node": "oracle-1",
+                  "ok": true,
+                  "since": 1793630520000
+                },
+                {
+                  "node": "oracle-2",
+                  "ok": true,
+                  "since": 1793630520000
+                }
+              ]
+            },
+            {
+              "kind": "tcp",
+              "target": "dns.r3dlust.com:853",
+              "tls": true,
+              "cert_expires_at": 1798445616374,
+              "views": [
+                {
+                  "node": "altar",
+                  "ok": true,
+                  "since": 1794674520000
+                },
+                {
+                  "node": "lab",
+                  "ok": true,
+                  "since": 1795045320000
+                },
+                {
+                  "node": "oracle-1",
+                  "ok": true,
+                  "since": 1793630520000
+                },
+                {
+                  "node": "oracle-2",
+                  "ok": true,
+                  "since": 1793630520000
+                }
+              ]
+            }
+          ],
+          "heartbeat": null
+        }
+      ],
+      "alerts": []
     },
     {
       "kind": "expired"
     }
   ],
-  "series": [
-    {
-      "of": {
-        "machine": "oracle-1"
+  "trends": {
+    "from": 1795546800000,
+    "step_ms": 1800000,
+    "machines": [
+      {
+        "name": "altar",
+        "up": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "cpu": [
+          0.1527,
+          0.1156,
+          0.1427
+        ],
+        "mem": [
+          0.6784,
+          0.6782,
+          0.6785
+        ],
+        "net": [
+          526046.0,
+          443723.0,
+          541857.0
+        ]
+      }
+    ],
+    "services": [
+      {
+        "name": "lavalink",
+        "machine": "oracle-1",
+        "up": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "latency": [
+          null,
+          null,
+          null
+        ]
       },
-      "metric": "cpu",
-      "from": 1795628520000,
-      "to": 1795632120000,
-      "data": {
-        "kind": "lines",
-        "lines": [
-          {
-            "name": "cpu",
-            "points": [
-              [
-                1795628535000,
-                0.127
-              ],
-              [
-                1795628550000,
-                0.1281
-              ],
-              [
-                1795628565000,
+      {
+        "name": "norn",
+        "machine": "oracle-1",
+        "up": [
+          null,
+          null,
+          null
+        ],
+        "latency": [
+          null,
+          null,
+          null
+        ]
+      },
+      {
+        "name": "norn",
+        "machine": "oracle-2",
+        "up": [
+          null,
+          null,
+          null
+        ],
+        "latency": [
+          null,
+          null,
+          null
+        ]
+      },
+      {
+        "name": "portfolio",
+        "machine": "oracle-2",
+        "up": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "latency": [
+          20.9,
+          20.4,
+          21.0
+        ]
+      }
+    ]
+  },
+  "charts": [
+    {
+      "of": "fleet",
+      "from": 1795628535000,
+      "step_ms": 15000,
+      "points": 3,
+      "charts": [
+        {
+          "metric": "cpu",
+          "lines": [
+            {
+              "name": "altar",
+              "values": [
+                0.1689,
+                0.1673,
+                0.165
+              ]
+            },
+            {
+              "name": "desktop-nixos",
+              "values": [
+                null,
+                null,
+                null
+              ]
+            },
+            {
+              "name": "lab",
+              "values": [
+                0.0651,
+                0.0658,
+                0.0668
+              ]
+            },
+            {
+              "name": "laptop-mac",
+              "values": [
+                null,
+                null,
+                null
+              ]
+            },
+            {
+              "name": "oracle-1",
+              "values": [
+                0.127,
+                0.1281,
                 0.1296
               ]
-            ]
-          }
-        ]
-      },
-      "failing": []
-    },
-    {
-      "of": {
-        "machine": "oracle-1"
-      },
-      "metric": "mem",
-      "from": 1795628520000,
-      "to": 1795632120000,
-      "data": {
-        "kind": "lines",
-        "lines": [
-          {
-            "name": "mem",
-            "points": [
-              [
-                1795628535000,
-                0.7164
-              ],
-              [
-                1795628550000,
-                0.717
-              ],
-              [
-                1795628565000,
+            },
+            {
+              "name": "oracle-2",
+              "values": [
+                0.0685,
+                0.0677,
+                0.0663
+              ]
+            }
+          ]
+        },
+        {
+          "metric": "mem",
+          "lines": [
+            {
+              "name": "altar",
+              "values": [
+                0.6819,
+                0.6814,
+                0.6808
+              ]
+            },
+            {
+              "name": "desktop-nixos",
+              "values": [
+                null,
+                null,
+                null
+              ]
+            },
+            {
+              "name": "lab",
+              "values": [
+                0.4721,
+                0.4721,
+                0.4722
+              ]
+            },
+            {
+              "name": "laptop-mac",
+              "values": [
+                null,
+                null,
+                null
+              ]
+            },
+            {
+              "name": "oracle-1",
+              "values": [
+                0.7164,
+                0.717,
                 0.7177
               ]
-            ]
-          }
-        ]
-      },
-      "failing": []
-    },
-    {
-      "of": {
-        "machine": "oracle-2"
-      },
-      "metric": "disk",
-      "from": 1795628520000,
-      "to": 1795632120000,
-      "data": {
-        "kind": "lines",
-        "lines": [
-          {
-            "name": "disk",
-            "points": [
-              [
-                1795628535000,
-                0.7081
-              ],
-              [
-                1795628550000,
-                0.7081
-              ],
-              [
-                1795628565000,
+            },
+            {
+              "name": "oracle-2",
+              "values": [
+                0.4353,
+                0.4351,
+                0.4349
+              ]
+            }
+          ]
+        },
+        {
+          "metric": "disk",
+          "lines": [
+            {
+              "name": "altar",
+              "values": [
+                0.411,
+                0.411,
+                0.411
+              ]
+            },
+            {
+              "name": "desktop-nixos",
+              "values": [
+                null,
+                null,
+                null
+              ]
+            },
+            {
+              "name": "lab",
+              "values": [
+                0.3262,
+                0.3262,
+                0.3262
+              ]
+            },
+            {
+              "name": "laptop-mac",
+              "values": [
+                null,
+                null,
+                null
+              ]
+            },
+            {
+              "name": "oracle-1",
+              "values": [
+                0.4718,
+                0.4718,
+                0.4719
+              ]
+            },
+            {
+              "name": "oracle-2",
+              "values": [
+                0.7081,
+                0.7081,
                 0.7081
               ]
-            ]
-          }
-        ]
-      },
-      "failing": []
-    },
-    {
-      "of": {
-        "machine": "lab"
-      },
-      "metric": "load",
-      "from": 1795628520000,
-      "to": 1795632120000,
-      "data": {
-        "kind": "lines",
-        "lines": [
-          {
-            "name": "load",
-            "points": [
-              [
-                1795628535000,
-                1.94
-              ],
-              [
-                1795628550000,
-                1.92
-              ],
-              [
-                1795628565000,
+            }
+          ]
+        },
+        {
+          "metric": "load",
+          "lines": [
+            {
+              "name": "altar",
+              "values": [
+                1.5,
+                1.51,
+                1.53
+              ]
+            },
+            {
+              "name": "desktop-nixos",
+              "values": [
+                null,
+                null,
+                null
+              ]
+            },
+            {
+              "name": "lab",
+              "values": [
+                1.94,
+                1.92,
                 1.9
               ]
-            ]
-          }
-        ]
-      },
-      "failing": []
+            },
+            {
+              "name": "laptop-mac",
+              "values": [
+                null,
+                null,
+                null
+              ]
+            },
+            {
+              "name": "oracle-1",
+              "values": [
+                0.71,
+                0.71,
+                0.72
+              ]
+            },
+            {
+              "name": "oracle-2",
+              "values": [
+                0.55,
+                0.55,
+                0.56
+              ]
+            }
+          ]
+        },
+        {
+          "metric": "net",
+          "lines": [
+            {
+              "name": "altar",
+              "values": [
+                480346.0,
+                480651.0,
+                480896.0
+              ]
+            },
+            {
+              "name": "desktop-nixos",
+              "values": [
+                null,
+                null,
+                null
+              ]
+            },
+            {
+              "name": "lab",
+              "values": [
+                556248.0,
+                558006.0,
+                560882.0
+              ]
+            },
+            {
+              "name": "laptop-mac",
+              "values": [
+                null,
+                null,
+                null
+              ]
+            },
+            {
+              "name": "oracle-1",
+              "values": [
+                3153081.0,
+                3166561.0,
+                3191301.0
+              ]
+            },
+            {
+              "name": "oracle-2",
+              "values": [
+                920805.0,
+                921090.0,
+                921217.0
+              ]
+            }
+          ]
+        }
+      ]
     },
     {
       "of": {
         "machine": "lab"
       },
-      "metric": "net",
-      "from": 1795628520000,
-      "to": 1795632120000,
-      "data": {
-        "kind": "lines",
-        "lines": [
-          {
-            "name": "rx",
-            "points": [
-              [
-                1795628535000,
-                351958.0
-              ],
-              [
-                1795628550000,
-                355203.0
-              ],
-              [
-                1795628565000,
+      "from": 1795628535000,
+      "step_ms": 15000,
+      "points": 3,
+      "charts": [
+        {
+          "metric": "cpu",
+          "lines": [
+            {
+              "name": "cpu",
+              "values": [
+                0.0651,
+                0.0658,
+                0.0668
+              ]
+            }
+          ]
+        },
+        {
+          "metric": "mem",
+          "lines": [
+            {
+              "name": "mem",
+              "values": [
+                0.4721,
+                0.4721,
+                0.4722
+              ]
+            }
+          ]
+        },
+        {
+          "metric": "swap",
+          "lines": [
+            {
+              "name": "swap",
+              "values": [
+                0.0861,
+                0.0863,
+                0.0866
+              ]
+            }
+          ]
+        },
+        {
+          "metric": "disk",
+          "lines": [
+            {
+              "name": "disk",
+              "values": [
+                0.3262,
+                0.3262,
+                0.3262
+              ]
+            }
+          ]
+        },
+        {
+          "metric": "load",
+          "lines": [
+            {
+              "name": "load",
+              "values": [
+                1.94,
+                1.92,
+                1.9
+              ]
+            }
+          ]
+        },
+        {
+          "metric": "net",
+          "lines": [
+            {
+              "name": "rx",
+              "values": [
+                351958.0,
+                355203.0,
                 360433.0
               ]
-            ]
-          },
-          {
-            "name": "tx",
-            "points": [
-              [
-                1795628535000,
-                204290.0
-              ],
-              [
-                1795628550000,
-                202803.0
-              ],
-              [
-                1795628565000,
+            },
+            {
+              "name": "tx",
+              "values": [
+                204290.0,
+                202803.0,
                 200449.0
               ]
-            ]
-          }
-        ]
-      },
-      "failing": []
-    },
-    {
-      "of": {
-        "service": {
-          "name": "portfolio",
-          "machine": "oracle-2"
-        }
-      },
-      "metric": "latency",
-      "from": 1795628520000,
-      "to": 1795632120000,
-      "data": {
-        "kind": "band",
-        "points": [
-          [
-            1795628535000,
-            4.35,
-            18.155,
-            30.61
-          ],
-          [
-            1795628550000,
-            4.37,
-            26.055,
-            68.75
-          ],
-          [
-            1795628565000,
-            4.41,
-            18.205,
-            64.72
+            }
           ]
-        ]
-      },
-      "failing": [
-        [
-          1795630860000,
-          1795632120000
-        ]
+        },
+        {
+          "metric": "io",
+          "lines": [
+            {
+              "name": "read",
+              "values": [
+                1230960.0,
+                1236014.0,
+                1244446.0
+              ]
+            },
+            {
+              "name": "write",
+              "values": [
+                1548590.0,
+                1575761.0,
+                1617662.0
+              ]
+            }
+          ]
+        },
+        {
+          "metric": "temp",
+          "lines": [
+            {
+              "name": "temp",
+              "values": [
+                47.0,
+                47.1,
+                47.3
+              ]
+            }
+          ]
+        }
       ]
     },
     {
@@ -1383,36 +1845,53 @@
           "machine": "oracle-2"
         }
       },
-      "metric": "latency",
-      "from": 1795628520000,
-      "to": 1795632120000,
-      "data": {
-        "kind": "lines",
-        "lines": [
-          {
-            "name": "lab",
-            "points": [
-              [
-                1795628535000,
-                30.61
-              ],
-              [
-                1795628550000,
-                46.04
-              ],
-              [
-                1795628565000,
-                30.32
+      "from": 1795628535000,
+      "step_ms": 15000,
+      "points": 3,
+      "charts": [
+        {
+          "metric": "latency",
+          "lines": [
+            {
+              "name": "altar",
+              "values": [
+                30.2,
+                68.7,
+                64.7
               ]
-            ]
-          }
-        ]
-      },
-      "failing": [
-        [
-          1795630860000,
-          1795632120000
-        ]
+            },
+            {
+              "name": "lab",
+              "values": [
+                30.6,
+                46.0,
+                30.3
+              ],
+              "failing": [
+                [
+                  1795630860000,
+                  1795632120000
+                ]
+              ]
+            },
+            {
+              "name": "oracle-1",
+              "values": [
+                6.1,
+                6.1,
+                6.1
+              ]
+            },
+            {
+              "name": "oracle-2",
+              "values": [
+                4.4,
+                4.4,
+                4.4
+              ]
+            }
+          ]
+        }
       ]
     }
   ],
@@ -1681,36 +2160,28 @@
         "resolved": true
       }
     ],
-    "series": {
+    "chart": {
       "of": {
         "machine": "oracle-2"
       },
-      "metric": "disk",
-      "from": 1795612020000,
-      "to": 1795627226000,
-      "data": {
-        "kind": "lines",
-        "lines": [
-          {
-            "name": "disk",
-            "points": [
-              [
-                1795612080000,
-                0.8995
-              ],
-              [
-                1795612140000,
-                0.8995
-              ],
-              [
-                1795612200000,
+      "from": 1795612050000,
+      "step_ms": 75000,
+      "points": 3,
+      "charts": [
+        {
+          "metric": "disk",
+          "lines": [
+            {
+              "name": "disk",
+              "values": [
+                0.8995,
+                0.8995,
                 0.8995
               ]
-            ]
-          }
-        ]
-      },
-      "failing": []
+            }
+          ]
+        }
+      ]
     }
   },
   "fixture_clock": {
@@ -1744,8 +2215,7 @@
       },
       {
         "name": "lavalink.service",
-        "state": "unknown",
-        "since": null
+        "state": "unknown"
       }
     ],
     "heartbeats": [
@@ -1778,7 +2248,6 @@
           {
             "node": "altar",
             "ok": true,
-            "latency_ms": 27.4,
             "since": 1795545720000
           }
         ]

@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 /// the version of these shapes; raised only when a change would break a
 /// browser still running the previous build
-pub const SCHEMA: u16 = 2;
+pub const SCHEMA: u16 = 3;
 
 /// epoch milliseconds
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -79,6 +79,11 @@ impl ServiceId {
     pub fn parse(path: &str) -> Option<Self> {
         let (machine, name) = path.split_once('/')?;
         (!machine.is_empty() && !name.is_empty()).then(|| Self::new(machine, name))
+    }
+
+    /// what [ServiceId::parse] reads back
+    pub fn path(&self) -> String {
+        format!("{}/{}", self.machine, self.name)
     }
 }
 
@@ -154,13 +159,20 @@ pub struct PushView {
     pub edit: Option<String>,
 }
 
-/// one message of `GET /api/stream`. a snapshot is the whole fleet, sent on
-/// connect and again whenever it changes
+/// one message of `GET /api/stream`, whose event name is its `kind`. what
+/// rarely changes and what changes at every scrape travel apart
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum StreamEvent {
-    Snapshot(Snapshot),
+    /// the whole fleet: sent on connect, and again to a browser that fell
+    /// too far behind to be sent every change
+    Fleet(Snapshot),
+    /// what differs from the event before it, never empty
+    Change(Change),
+    /// the numbers of one scrape, sent every 15 seconds even when nothing
+    /// else changed, so a browser knows how fresh its view is
+    Pulse(Pulse),
     /// the session ended; the stream closes after this
     Expired,
 }
@@ -170,8 +182,6 @@ pub enum StreamEvent {
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Snapshot {
     pub schema: u16,
-    /// the moment it describes
-    pub at: Ms,
     /// the node whose phoebe built it, from whose view `nodes` is seen
     pub served_by: Hostname,
     /// in registry order
@@ -182,6 +192,36 @@ pub struct Snapshot {
     pub services: Vec<Service>,
     /// firing, newest first, then resolved in the last 24 hours, newest first
     pub alerts: Vec<Alert>,
+    pub pulse: Pulse,
+}
+
+/// each machine and service replaces the one of its name (a service's is
+/// its machine's too); `nodes` and `alerts` replace the whole list
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Change {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub nodes: Option<Vec<Node>>,
+    pub machines: Vec<Machine>,
+    pub services: Vec<Service>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub alerts: Option<Vec<Alert>>,
+}
+
+/// what moves at every scrape
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Pulse {
+    /// the moment its numbers were read; it stands still while the serving
+    /// node's prometheus does not answer
+    pub at: Ms,
+    /// by machine name; a machine that does not answer is absent
+    pub machines: BTreeMap<String, Vitals>,
+    /// by `<machine>/<service>`: the median across nodes of the slowest of
+    /// the service's probes, in milliseconds; absent while no node reaches it
+    pub latency: BTreeMap<String, f64>,
 }
 
 /// a node's stores, each up or not as `served_by` sees it
@@ -226,36 +266,102 @@ pub struct Hardware {
     pub disk_bytes: u64,
 }
 
-/// whether the machine answers its scrapes
+/// whether the machine answers its scrapes. a `since` is absent while it is
+/// not known; once known it stays as it is for as long as the state holds.
+/// while the serving node's prometheus does not answer, a machine keeps the
+/// state it was last seen in
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum MachineState {
     /// answering since `since`
     Up {
-        since: Ms,
-        booted_at: Ms,
-        vitals: Vitals,
-        units: Units,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(test, ts(optional))]
+        since: Option<Ms>,
+        /// absent while it was not measured
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(test, ts(optional))]
+        booted_at: Option<Ms>,
+        /// absent while they were not measured
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(test, ts(optional))]
+        units: Option<Units>,
+        /// `/` first, then by mount
+        volumes: Vec<Volume>,
     },
     /// an always-on machine that stopped answering at `since`
-    Down { since: Ms },
+    Down {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(test, ts(optional))]
+        since: Option<Ms>,
+    },
     /// a machine that is not always on, asleep or off since `since`; never
     /// an alert
-    Resting { since: Ms },
+    Resting {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(test, ts(optional))]
+        since: Option<Ms>,
+    },
 }
 
-/// the machine's last scrape
+/// a filesystem that is really there and stays: no memory, network, boot or
+/// recovery ones, and one entry for all that share a disk's space
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Volume {
+    /// where it is mounted
+    pub mount: String,
+    pub bytes: u64,
+    /// the fraction in use, to 3 decimals
+    pub used: f64,
+}
+
+/// the machine's last scrape. each number is absent while it is not known,
+/// which is not the same as zero
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Vitals {
     /// the fraction of cpu time spent working, over the last minute
-    pub cpu: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub cpu: Option<f64>,
     /// the fraction of memory in use
-    pub mem: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub mem: Option<f64>,
     /// the fraction of the root filesystem in use
-    pub disk: f64,
-    pub load1: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub disk: Option<f64>,
+    /// the fraction of swap in use; absent on a machine without swap
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub swap: Option<f64>,
+    /// the 1-minute load average
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub load1: Option<f64>,
+    /// bytes per second received
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub rx: Option<f64>,
+    /// bytes per second sent
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub tx: Option<f64>,
+    /// bytes per second read from its disks
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub read: Option<f64>,
+    /// bytes per second written to its disks
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub write: Option<f64>,
+    /// degrees Celsius of its hottest sensor; absent on a machine without one
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub temp: Option<f64>,
 }
 
 /// the machine's systemd units, or its launchd jobs on darwin
@@ -270,7 +376,10 @@ pub struct Units {
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct FailedUnit {
     pub name: String,
-    pub since: Ms,
+    /// absent while it is not known
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub since: Option<Ms>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -292,7 +401,9 @@ pub struct UnitStatus {
     /// the systemd unit, or the launchd label on darwin
     pub name: String,
     pub state: UnitState,
-    /// when it entered `state`; unset while it is unknown
+    /// when it entered `state`; absent while it is not known
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub since: Option<Ms>,
 }
 
@@ -305,7 +416,7 @@ pub enum UnitState {
     Activating,
     Inactive,
     Failed,
-    /// its machine is not answering
+    /// its machine is not answering, or its state was not measured
     Unknown,
 }
 
@@ -319,7 +430,8 @@ pub struct Heartbeat {
     pub within_ms: i64,
     pub state: HeartbeatState,
     /// the last moment the service knew itself healthy; unset while the
-    /// gauge is missing
+    /// gauge is missing. it moves all the time, so no change is sent for it
+    /// alone: it is as of the last event that carried the service
     pub healthy_at: Option<Ms>,
 }
 
@@ -364,15 +476,15 @@ pub enum ProbeKind {
 }
 
 /// the last probe one node ran
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ProbeView {
     pub node: Hostname,
     pub ok: bool,
-    /// how long the probe took, up to its timeout when it failed
-    pub latency_ms: f64,
-    /// when `ok` last changed
-    pub since: Ms,
+    /// when `ok` last changed; absent while it is not known
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub since: Option<Ms>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -424,8 +536,8 @@ pub struct AlertDetail {
     pub alert: Alert,
     /// oldest first
     pub timeline: Vec<TimelineEntry>,
-    /// the series that shows what fired it, around when it did
-    pub series: Option<Series>,
+    /// the one chart that shows what fired it, around when it did
+    pub chart: Option<Charts>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -453,68 +565,113 @@ pub enum TimelineEntry {
     },
 }
 
-/// `GET /api/series`: one metric of one machine or service over a range
+/// `GET /api/trends`: the last 24 hours in 48 buckets of 30 minutes, oldest
+/// first, for sparklines and uptime bars. buckets start on the half hour, so
+/// a moment stays in its bucket; the last one is still filling. null where
+/// nothing was measured
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
-pub struct Series {
-    pub of: Subject,
-    pub metric: Metric,
+pub struct Trends {
+    /// when the first bucket starts
     pub from: Ms,
-    pub to: Ms,
-    pub data: SeriesData,
-    /// for a service's latency, the spans a probe failed (from `node`, or
-    /// from any node for the band), as against the nulls where nothing was
-    /// measured at all; empty for a machine
-    pub failing: Vec<(Ms, Ms)>,
+    pub step_ms: i64,
+    /// in registry order
+    pub machines: Vec<MachineTrend>,
+    /// by name, then by machine
+    pub services: Vec<ServiceTrend>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct MachineTrend {
+    pub name: Hostname,
+    /// the fraction of its scrapes it answered
+    pub up: Vec<Option<f64>>,
+    pub cpu: Vec<Option<f64>>,
+    pub mem: Vec<Option<f64>>,
+    /// bytes per second, received and sent together
+    pub net: Vec<Option<f64>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ServiceTrend {
+    pub name: ServiceName,
+    pub machine: Hostname,
+    /// the fraction of its probes' runs, over every node, that succeeded;
+    /// for a service without probes, the fraction of the time its unit was
+    /// active
+    pub up: Vec<Option<f64>>,
+    /// milliseconds, the median across the nodes that reach it
+    pub latency: Vec<Option<f64>>,
+}
+
+/// `GET /api/charts`: every chart of one subject over a range, all on one
+/// grid of `points` points
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Charts {
+    pub of: Subject,
+    /// the first point. every point is a whole number of steps since the
+    /// epoch, so answers within one step share their grid
+    pub from: Ms,
+    pub step_ms: i64,
+    pub points: u32,
+    /// a chart the subject has nothing for is left out
+    pub charts: Vec<Chart>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum Subject {
+    /// every machine
+    Fleet,
     Machine(Hostname),
     Service(ServiceId),
 }
 
-/// a machine's `cpu`, `mem` and `disk` are fractions, `net` is bytes per
-/// second received (`rx`) and sent (`tx`), `load` the 1-minute load
-/// average; a service's `latency` is milliseconds, the slowest of its probes
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Chart {
+    pub metric: Metric,
+    pub lines: Vec<Line>,
+}
+
+/// `cpu`, `mem`, `swap` and `disk` are fractions, `load` the 1-minute load
+/// average, `net` and `io` bytes per second, `temp` degrees Celsius, and
+/// `latency` milliseconds, the slowest of a service's probes
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum Metric {
     Cpu,
     Mem,
+    Swap,
     Disk,
-    Net,
     Load,
+    Net,
+    Io,
+    Temp,
     Latency,
 }
-
-/// points are `[t, value]`, or `[t, min, median, max]` across nodes; null
-/// where nothing was measured
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum SeriesData {
-    Lines {
-        lines: Vec<Line>,
-    },
-    /// a service's latency across the nodes that reach it
-    Band {
-        points: Vec<BandPoint>,
-    },
-}
-
-pub type Point = (Ms, Option<f64>);
-pub type BandPoint = (Ms, Option<f64>, Option<f64>, Option<f64>);
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Line {
-    /// the metric, `rx` or `tx` for `net`, or the node a latency is from
+    /// the metric, `rx` or `tx` for a machine's `net`, `read` or `write` for
+    /// its `io`, the node a latency is from, or the machine in the fleet's
+    /// charts
     pub name: String,
-    pub points: Vec<Point>,
+    /// one per point, each over the step that ends there; null where nothing
+    /// was measured
+    pub values: Vec<Option<f64>>,
+    /// for a latency, the spans a probe failed for a minute or more, as
+    /// against the nulls where nothing was measured at all; absent when none
+    /// did
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(test, ts(optional, as = "Option<Vec<(Ms, Ms)>>"))]
+    pub failing: Vec<(Ms, Ms)>,
 }
 
 /// `GET /api/logs`

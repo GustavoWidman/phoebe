@@ -16,6 +16,9 @@ pub struct MachineSpec {
     pub cores: u32,
     pub mem_gib: u64,
     pub disk_gb: u64,
+    /// the volumes besides `/`: where each is mounted, how big it is in
+    /// gigabytes and how full
+    pub volumes: &'static [(&'static str, u64, f64)],
     /// how many units or launchd jobs run while it is up
     pub units: u32,
 }
@@ -29,6 +32,7 @@ pub const MACHINES: [MachineSpec; 6] = [
         cores: 10,
         mem_gib: 32,
         disk_gb: 1000,
+        volumes: &[],
         units: 87,
     },
     MachineSpec {
@@ -39,6 +43,7 @@ pub const MACHINES: [MachineSpec; 6] = [
         cores: 16,
         mem_gib: 32,
         disk_gb: 1000,
+        volumes: &[],
         units: 176,
     },
     MachineSpec {
@@ -49,6 +54,7 @@ pub const MACHINES: [MachineSpec; 6] = [
         cores: 16,
         mem_gib: 64,
         disk_gb: 2000,
+        volumes: &[("/mnt/archive", 4000, 0.618)],
         units: 198,
     },
     MachineSpec {
@@ -59,6 +65,7 @@ pub const MACHINES: [MachineSpec; 6] = [
         cores: 12,
         mem_gib: 36,
         disk_gb: 1000,
+        volumes: &[],
         units: 92,
     },
     MachineSpec {
@@ -69,6 +76,7 @@ pub const MACHINES: [MachineSpec; 6] = [
         cores: 4,
         mem_gib: 24,
         disk_gb: 200,
+        volumes: &[],
         units: 214,
     },
     MachineSpec {
@@ -79,6 +87,7 @@ pub const MACHINES: [MachineSpec; 6] = [
         cores: 4,
         mem_gib: 24,
         disk_gb: 200,
+        volumes: &[],
         units: 231,
     },
 ];
