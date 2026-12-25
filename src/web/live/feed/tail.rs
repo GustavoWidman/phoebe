@@ -67,7 +67,8 @@ struct Tail {
     loki: Loki,
     plan: Plan,
     sent: Sent,
-    /// the moment of the newest line seen
+    /// the moment of the newest line seen, or when it was if the line's is yet
+    /// to come: a machine's clock can run ahead
     newest: i64,
     events: mpsc::Sender<LogEvent>,
 }
@@ -90,8 +91,9 @@ impl Tail {
 
     async fn send(&mut self, entries: Vec<Entry>) -> Result<(), Gone> {
         let mut lines = Vec::new();
+        let now = now() * MS;
         for entry in entries {
-            self.newest = self.newest.max(entry.ns);
+            self.newest = self.newest.max(entry.ns.min(now));
             if self.sent.first(entry.id())
                 && let Some(line) = entry.log_line()
                 && self.plan.wants(line.level)
@@ -208,12 +210,12 @@ impl Live {
             plan,
             loki: self.loki.clone(),
             sent: Sent::default(),
-            newest: after.map_or(now, |after| after.ns),
+            newest: after.map_or(now, |after| after.ns.min(now)),
             events,
         };
         let start = after.map(|after| {
             tail.sent.first(after);
-            after.ns.max(now - super::HISTORY) - OVERLAP
+            after.ns.clamp(now - super::HISTORY, now) - OVERLAP
         });
         let open_from = if start.is_some() { now - OVERLAP } else { now };
         let arriving = tail
