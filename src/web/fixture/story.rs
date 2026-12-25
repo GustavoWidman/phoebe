@@ -141,6 +141,11 @@ pub fn up(machine: &MachineSpec, at: i64) -> bool {
     matches!(presence(machine, at), Presence::Up { .. })
 }
 
+/// whether the fleet had heard of the machine yet
+pub fn joined(machine: &MachineSpec, at: i64) -> bool {
+    life(machine.name).up[0].0 <= at
+}
+
 /// where each machine's metrics sit, and how far they wander
 struct Levels {
     cpu: (f64, f64),
