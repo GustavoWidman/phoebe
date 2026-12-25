@@ -48,7 +48,9 @@ export class History {
 	/** what the machines measured is known, or taking too long to wait for */
 	measured = $derived(this.trends !== null || !!this.#trends?.settled || this.#waited);
 	/** so is all that `moments` come from, so that they show together */
-	told = $derived(this.#waited || (!!this.#trends?.settled && !!this.#volume?.settled));
+	told = $derived(
+		this.#waited || [this.#trends, this.month, this.#volume].every((asked) => asked?.settled)
+	);
 	/** what fired in the last month; the stream knows the last day's first */
 	alerts: readonly Alert[] = $derived.by(() => {
 		const asked = this.month?.value;
