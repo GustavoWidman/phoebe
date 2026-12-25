@@ -3,13 +3,17 @@
 
 use std::collections::BTreeMap;
 
-use super::{prometheus::Range, promql::Named, registry::Registry};
+use super::{
+    prometheus::Range,
+    promql::Named,
+    registry::{Registry, ServiceEntry},
+};
 use crate::web::{
     grid::{Grid, Unit},
     wire::{MachineTrend, Ms, ServiceTrend, Trends},
 };
 
-pub const SERIES: [Named; 14] = [
+pub const SERIES: [Named; 15] = [
     Named::UpShare,
     Named::Cpu,
     Named::Mem,
@@ -23,6 +27,7 @@ pub const SERIES: [Named; 14] = [
     Named::Write,
     Named::ProbeShare,
     Named::UnitShare,
+    Named::BeatShare,
     Named::ServiceLatency,
 ];
 
@@ -69,13 +74,20 @@ pub fn build(registry: &Registry, answers: &Answers, grid: &Grid) -> Trends {
             .map(|(id, entry)| {
                 let machine = ("machine", id.machine.0.as_str());
                 let on = [("service", id.name.0.as_str()), machine];
-                let up = match (&entry.unit, entry.probes.is_empty()) {
-                    (_, false) => values(Named::ProbeShare, &on, Unit::Fraction),
-                    (Some(unit), true) => {
+                let up = match entry {
+                    entry if !entry.probes.is_empty() => {
+                        values(Named::ProbeShare, &on, Unit::Fraction)
+                    }
+                    ServiceEntry {
+                        heartbeat: Some(_), ..
+                    } => values(Named::BeatShare, &on, Unit::Fraction),
+                    ServiceEntry {
+                        unit: Some(unit), ..
+                    } => {
                         let on = [("name", unit.as_str()), machine];
                         values(Named::UnitShare, &on, Unit::Fraction)
                     }
-                    (None, true) => vec![None; grid.points],
+                    _ => vec![None; grid.points],
                 };
                 ServiceTrend {
                     name: id.name.clone(),

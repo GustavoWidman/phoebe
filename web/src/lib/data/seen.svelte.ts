@@ -3,7 +3,7 @@
  * of the window. The screens read this and do not mind which.
  */
 import type { Health, Verdict } from '#lib/derive/status.ts';
-import { machineVerdict, serviceVerdict } from '#lib/derive/status.ts';
+import { evidence, machineVerdict, serviceVerdict } from '#lib/derive/status.ts';
 import { machineStood, serviceStood, type Presence } from '#lib/derive/stood.ts';
 import { dur } from '#lib/derive/format.ts';
 import { time } from '#lib/time/time.svelte.ts';
@@ -62,7 +62,7 @@ export const seen = {
 				? 'Not measured then'
 				: health === 'ok'
 					? 'Up'
-					: `${Math.round((1 - share) * 100)}% of checks failed`;
+					: `${Math.round((1 - share) * 100)}% ${evidence(s).bad}`;
 		return { health, say, since: null, latency };
 	}
 };

@@ -317,7 +317,7 @@ export type MachineTrend = {
 export type ServiceTrend = {
   name: ServiceName;
   machine: Hostname;
-  /** the fraction of its probes' runs, over every node, that succeeded; for a service without probes, the fraction of the time its unit was active */
+  /** the fraction of its probes' runs, over every node, that succeeded; for a service without probes, the fraction of the time its heartbeat was on time, or that its unit was active where it has none */
   up: Array<number | null>;
   /** milliseconds, the median across the nodes that reach it */
   latency: Array<number | null>;

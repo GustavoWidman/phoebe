@@ -399,14 +399,13 @@ pub fn trends(grid: &Grid) -> Trends {
         .iter()
         .map(|spec| {
             let host = fleet::machine(spec.machine).expect("a service's machine is in the fleet");
-            let up = |at| match (spec.probes, spec.unit) {
-                ([], None) => None,
-                ([], Some(_)) => match presence(host, at) {
-                    Presence::Up { booted, .. } => {
-                        one(story::unit(spec, booted, at).0 == UnitState::Active)
-                    }
-                    Presence::Away { .. } => None,
-                },
+            let up = |at| match (spec.probes, presence(host, at)) {
+                ([], Presence::Away { .. }) => None,
+                // every heartbeat of the story is on time
+                ([], Presence::Up { .. }) if spec.heartbeat.is_some() => one(true),
+                ([], Presence::Up { booted, .. }) => {
+                    one(story::unit(spec, booted, at).0 == UnitState::Active)
+                }
                 (probes, _) => {
                     let runs = probes
                         .iter()

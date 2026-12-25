@@ -6,11 +6,13 @@ use serde_json::{Value, json};
 
 use super::Recorded;
 use crate::web::{
+    grid::Grid,
     live::{
-        prometheus::{self, Sample},
+        prometheus::{self, Range, Sample},
         promql::Named,
         registry::Registry,
         snapshot::{Answers, Memory},
+        trends,
     },
     wire::*,
 };
@@ -160,4 +162,42 @@ fn a_heartbeat_is_fresh_late_missing_or_unknown() {
             .filter_map(|service| service.heartbeat.as_ref())
             .all(|heartbeat| heartbeat.state == HeartbeatState::Unknown)
     );
+}
+
+#[test]
+fn a_service_with_nothing_but_a_heartbeat_has_a_history() {
+    let at = Grid {
+        from: 60_000,
+        step: 60_000,
+        points: 1,
+    };
+    let share = |name: &str, machine: &str, value: f64| Range {
+        labels: [("service", name), ("machine", machine)]
+            .map(|(name, value)| (name.to_owned(), value.to_owned()))
+            .into(),
+        points: vec![(at.from, Some(value))],
+    };
+    let answers = trends::Answers::from([
+        (
+            Named::BeatShare,
+            vec![
+                share("mail", "oracle-2", 0.25),
+                share("backup", "lab", 0.5),
+                share("backup", "oracle-1", 1.0),
+            ],
+        ),
+        (Named::ProbeShare, vec![share("mail", "oracle-2", 0.75)]),
+    ]);
+    let trends = trends::build(&registry(), &answers, &at);
+    let up = |name: &str, machine: &str| {
+        let mut services = trends.services.iter();
+        let service = services
+            .find(|service| service.name.0 == name && service.machine.0 == machine)
+            .unwrap();
+        service.up[0]
+    };
+    assert_eq!(up("backup", "lab"), Some(0.5));
+    assert_eq!(up("backup", "oracle-1"), Some(1.0));
+    // what probes tell comes first
+    assert_eq!(up("mail", "oracle-2"), Some(0.75));
 }
