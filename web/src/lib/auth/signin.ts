@@ -7,7 +7,7 @@
  * tailnet as the app comes to the screen.
  */
 import { parseHello, parseSignedIn } from '#lib/wire/parse.ts';
-import type { Ms } from '#lib/wire/types.ts';
+import type { Ms } from '#lib/wire/model.ts';
 import { device, due, name, signature, signinMessage, type Session } from './device.ts';
 
 export { name };

@@ -1,13 +1,11 @@
 <!--
 	Notifications on this device: turning them on, the subscription to add to the list phoebe
-	pushes to, and whether the list has it. It loads only where it shows, on the device screen
-	and the signed-in page, outside every screen's first load.
+	pushes to, and whether the list has it.
 -->
 <script lang="ts">
-	import { onDestroy, untrack } from 'svelte';
+	import { onDestroy } from 'svelte';
 	import { signed } from '#lib/auth/access.ts';
-	import Dot from '#lib/ui/Dot.svelte';
-	import Label from '#lib/ui/Label.svelte';
+	import Switch from '#lib/ui/Switch.svelte';
 	import { ios, noun, standalone } from '#lib/ui/platform.ts';
 	import { parsePushView } from '#lib/wire/parse.ts';
 	import { changed } from './changed.ts';
@@ -27,7 +25,7 @@
 	} from './state.ts';
 
 	/** `name` is the device's name in the session, which names its entry in the list */
-	let { name, signin = false }: { name: string; signin?: boolean } = $props();
+	let { name }: { name: string } = $props();
 
 	const word = noun();
 	const supported = 'PushManager' in window && 'serviceWorker' in navigator;
@@ -110,7 +108,7 @@
 	}
 
 	async function off() {
-		const listed = c.kind === 'on' || c.kind === 'stale' || c.kind === 'unknown';
+		const had = c.kind === 'on' || c.kind === 'stale' || c.kind === 'unknown';
 		const sub = await registration?.pushManager.getSubscription();
 		try {
 			await sub?.unsubscribe();
@@ -118,7 +116,7 @@
 			return void (local = { ...local, failed: why(e) });
 		}
 		mine = null;
-		local = { ...local, changed: false, removed: listed ? name : null, failed: null };
+		local = { ...local, changed: false, removed: had ? name : null, failed: null };
 		changed.clear().catch(() => {});
 	}
 
@@ -158,17 +156,6 @@
 		} catch {}
 	}
 
-	/** the dot rings when the device turns on while the control is up, not when it opens on */
-	let ring = $state(false);
-	let last: Control['kind'] = 'loading';
-	$effect(() => {
-		const kind = c.kind;
-		untrack(() => {
-			if (kind !== last) ring = kind === 'on' && last !== 'loading';
-			last = kind;
-		});
-	});
-
 	// while away, the person may have changed the permission in Settings, or committed the entry
 	// and deployed
 	const shown = () => {
@@ -186,121 +173,97 @@
 	ask();
 	start();
 
-	const dot = (c: Control) =>
-		c.kind === 'on'
-			? 'ok'
-			: c.kind === 'denied' || c.kind === 'stale' || c.kind === 'unknown'
-				? 'warn'
-				: c.kind === 'asking' || c.kind === 'uncommitted'
-					? 'acc'
-					: 'idle';
+	const listed = $derived(
+		c.kind === 'on' || c.kind === 'uncommitted' || c.kind === 'stale' || c.kind === 'unknown'
+	);
+	const settings = $derived(
+		browser.ios ? 'Settings, Notifications, phoebe' : "this site's settings in the browser"
+	);
 </script>
 
-{#snippet block(text: string, what: string)}
-	<div class="entry">
-		<pre class="m">{text}</pre>
-		<button class="cp m" onclick={() => copy(text)}>{copied ? 'copied' : 'copy'}</button>
-	</div>
-	<p class="cmd m">
-		{#if edit}{edit}{' '}{/if}<span class="mute"># {what}</span>
-	</p>
-{/snippet}
-
-{#snippet removed(entry: string)}
-	<p class="note">
-		This {word} gets no more notifications. The list still has <b class="m">"{entry}"</b>: remove
-		it, then deploy.
-	</p>
-	{#if edit}<p class="cmd m">{edit}</p>{/if}
-{/snippet}
-
-{#if signin}
-	{#if c.kind === 'off' || c.kind === 'asking'}
-		<button class="btn q" disabled={c.kind === 'asking'} onclick={on}>
-			{c.kind === 'asking' ? 'Asking…' : 'Turn on notifications'}
-		</button>
-		{#if c.kind === 'off' && c.failed}<p class="probe m bad">{c.failed}</p>{/if}
-	{:else if c.kind !== 'loading' && c.kind !== 'absent' && c.kind !== 'rotated'}
-		<div class="probe m" data-push={c.kind}>
-			<span class="d" class:ring><Dot s={dot(c)} /></span><span>
-				{#if c.kind === 'on'}
-					notifications on · this {word} is in the list
-				{:else if c.kind === 'denied'}
-					notifications off in {browser.ios ? 'Settings › Notifications › phoebe' : 'site settings'}
-				{:else if c.kind === 'install'}
-					add phoebe to the Home Screen to get notifications
-				{:else if c.kind === 'stale'}
-					this {word}'s subscription changed
-				{:else if c.kind === 'uncommitted'}
-					subscribed · add this entry to the list, then deploy
-				{:else if c.kind === 'unknown'}
-					subscribed · {c.why}
-				{/if}
-			</span>
-		</div>
-		{#if c.kind === 'uncommitted' || c.kind === 'stale'}
-			{@render block(
-				pretty(c.entry),
-				c.kind === 'stale' ? 'put it in place of the old entry' : 'add this entry to the array'
-			)}
-		{/if}
-	{/if}
-{:else if c.kind !== 'absent'}
-	<section class="push" aria-busy={server.kind === 'loading'} data-push={c.kind}>
-		<Label label="Notifications" />
-		{#if c.kind === 'loading' || c.kind === 'rotated'}
-			<div class="pr">
-				<Dot s="idle" />
-				<div><b class="mute">…</b></div>
-			</div>
+{#if c.kind !== 'absent'}
+	<section aria-busy={c.kind === 'loading'} data-push={c.kind}>
+		<h2>Notifications</h2>
+		{#if c.kind === 'install'}
+			<p>
+				Add phoebe to the Home Screen to get them: in Safari, Share, then Add to Home Screen. Then
+				open it from there.
+			</p>
+		{:else if c.kind === 'denied'}
+			<p>They are blocked for phoebe. Allow them in {settings}.</p>
 		{:else}
-			<div class="pr">
-				<span class="d" class:ring><Dot s={dot(c)} /></span>
-				<div>
-					{#if c.kind === 'off'}
-						<b>Off</b>
-						<p>Every page alert, as it fires and as it resolves.</p>
-					{:else if c.kind === 'asking'}
-						<b>Asking…</b>
-						<p>Allow notifications in the prompt.</p>
-					{:else if c.kind === 'denied'}
-						<b>Off in {browser.ios ? 'Settings' : 'site settings'}</b>
-						<p>
-							{browser.ios
-								? 'Turn them on in Settings › Notifications › phoebe.'
-								: 'This browser blocks them for this site; allow them in its site settings.'}
-						</p>
-					{:else if c.kind === 'install'}
-						<b>Add phoebe to the Home Screen to get notifications</b>
-						<p>In Safari, Share › Add to Home Screen, then open phoebe from there.</p>
-					{:else if c.kind === 'uncommitted'}
-						<b>Subscribed · not in the list yet</b>
-						<p>Add this entry to the subscription list, then deploy.</p>
-					{:else if c.kind === 'stale'}
-						<b>This {word}'s subscription changed</b>
-						<p>Put this entry in place of its old one in the list, then deploy.</p>
-					{:else if c.kind === 'on'}
-						<b>On</b>
-						<p>Every page alert on this {word}, as it fires and as it resolves.</p>
-					{:else if c.kind === 'unknown'}
-						<b>Subscribed</b>
-						<p>Whether the list has it is unknown: {c.why}.</p>
-					{/if}
-				</div>
-				{#if c.kind === 'off' || c.kind === 'asking'}
-					<button class="opt" disabled={c.kind === 'asking'} onclick={on}>Turn on</button>
-				{:else if c.kind === 'on' || c.kind === 'uncommitted' || c.kind === 'stale' || c.kind === 'unknown'}
-					<button class="opt" onclick={off}>Turn off</button>
+			<Switch
+				on={listed || c.kind === 'asking'}
+				set={(yes) => (yes ? on() : off())}
+				disabled={c.kind === 'loading' || c.kind === 'rotated' || c.kind === 'asking'}
+			>
+				When an alert that pages fires, and when it is over
+			</Switch>
+			{#if c.kind === 'off'}
+				{#if c.failed}<p class="is-bad">{c.failed}</p>{/if}
+				{#if c.removed}
+					<p>
+						The subscription list still has <b class="m">"{c.removed}"</b>. Remove it and deploy.
+					</p>
+					{#if edit}<pre class="m">{edit}</pre>{/if}
 				{/if}
-			</div>
-			{#if c.kind === 'off' && c.failed}<p class="note bad">{c.failed}</p>{/if}
-			{#if c.kind === 'off' && c.removed}{@render removed(c.removed)}{/if}
-			{#if c.kind === 'uncommitted' || c.kind === 'stale'}
-				{@render block(
-					pretty(c.entry),
-					c.kind === 'stale' ? 'put it in place of the old entry' : 'add this entry to the array'
-				)}
+			{:else if c.kind === 'uncommitted' || c.kind === 'stale'}
+				<p>
+					{c.kind === 'stale'
+						? `This ${word}'s subscription changed. Put this in place of its old entry in the list, and deploy.`
+						: 'One step is left: add this entry to the subscription list, and deploy.'}
+				</p>
+				{#if edit}<pre class="m">{edit}</pre>{/if}
+				<div class="entry">
+					<pre class="m">{pretty(c.entry)}</pre>
+					<button class="btn" type="button" onclick={() => copy(pretty(c.entry))}>
+						{copied ? 'Copied' : 'Copy'}
+					</button>
+				</div>
+			{:else if c.kind === 'unknown'}
+				<p>Whether the subscription list has this {word} is not known: {c.why}.</p>
 			{/if}
 		{/if}
 	</section>
 {/if}
+
+<style>
+	h2 {
+		margin-bottom: 4px;
+	}
+	p {
+		margin-top: 6px;
+		color: var(--ink2);
+		font-size: 13px;
+		text-wrap: pretty;
+	}
+	b {
+		font-weight: 400;
+	}
+	pre {
+		margin-top: 8px;
+		padding: 10px 12px;
+		border: 1px solid var(--rule);
+		border-radius: 8px;
+		font-size: 12px;
+		line-height: 18px;
+		overflow: auto;
+		user-select: text;
+		-webkit-user-select: text;
+	}
+	.entry {
+		position: relative;
+	}
+	.entry .btn {
+		position: absolute;
+		top: 8px;
+		right: 8px;
+		min-width: 70px;
+		background: var(--panel);
+	}
+	@media (max-width: 760px) {
+		p {
+			font-size: 15px;
+		}
+	}
+</style>
