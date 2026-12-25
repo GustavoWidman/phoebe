@@ -8,9 +8,14 @@ const SENT_ID = '5c1d0a5b3e8f2a71';
 
 // Playwright runs service workers in Chromium alone, and only Chromium's DevTools protocol
 // delivers a push. The headless shell denies every notification, so these run in Chromium
-// itself, headless.
+// itself, headless, which keeps them to itself: a Mac's Notification Center, shared by every
+// Chromium on it, loses about one in ten.
 test.skip(({ browserName }) => browserName !== 'chromium');
-test.use({ serviceWorkers: 'allow', channel: 'chromium' });
+test.use({
+	serviceWorkers: 'allow',
+	channel: 'chromium',
+	launchOptions: { args: ['--disable-features=SystemNotifications'] }
+});
 
 /** the app open on the fleet, its service worker in charge, allowed to notify */
 async function installed(page: Page, base: string) {
@@ -35,6 +40,8 @@ async function deliver(page: Page, base: string, data: string) {
 		registrationId: await registration,
 		data
 	});
+	// Chromium forgets a notification whose site asks for its notifications while it is being shown
+	await page.waitForTimeout(1000);
 }
 
 const shown = (page: Page) =>
