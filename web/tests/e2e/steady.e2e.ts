@@ -85,3 +85,44 @@ test('a second visit opens on the fleet it remembers', async ({ page, fleet: _ }
 	await page.reload();
 	await expect(page.locator('[data-machine="oracle-1"]')).toBeVisible();
 });
+
+test('the page keeps still under a finger on the timeline', async ({ page, fleet: _ }) => {
+	await page.goto('/');
+	await expect(page.getByRole('heading', { level: 1 })).toHaveText('3 things are wrong');
+	const machines = page.getByRole('main').getByRole('heading', { name: 'Machines' });
+	const top = async () => Math.round((await machines.boundingBox())!.y);
+	const { x, y, width } = (await page.getByRole('slider', { name: 'Moment shown' }).boundingBox())!;
+	const held = await top();
+	await page.mouse.move(x + width - 4, y + 20);
+	await page.mouse.down();
+	for (let part = 0.98; part > 0.5; part -= 0.04) {
+		await page.mouse.move(x + width * part, y + 20);
+		await page.waitForTimeout(50);
+		expect(await top()).toBe(held);
+	}
+	await page.mouse.up();
+});
+
+test('a screen gone back to, or loaded again, is where it was left', async ({
+	page,
+	fleet: _
+}, info) => {
+	const phone = info.project.name === 'phone';
+	const scrolls = () =>
+		page.evaluateHandle(
+			(phone) => (phone ? document.scrollingElement! : document.querySelector('main')!),
+			phone
+		);
+	const top = async () => Math.round(await (await scrolls()).evaluate((e) => e.scrollTop));
+	await page.goto('/');
+	await expect(page.getByRole('main')).toContainText('lavalink.service failed');
+	await (await scrolls()).evaluate((e) => (e.scrollTop = 300));
+	await expect.poll(top).toBe(300);
+	await page.getByRole('link', { name: 'This device' }).click();
+	await expect(page).toHaveURL('/device');
+	await page.goBack();
+	await expect(page).toHaveURL('/');
+	await expect.poll(top).toBe(300);
+	await page.reload();
+	await expect.poll(top).toBe(300);
+});
