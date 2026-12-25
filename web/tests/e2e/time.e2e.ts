@@ -122,6 +122,18 @@ test('the past holds the machines and the alerts of then', async ({ page, fleet 
 	await expect(before.nth(2)).toHaveText('Last 30 days');
 });
 
+test('a link to the past opens on a device whose clock is far ahead', async ({ page, fleet }) => {
+	// the page has only the device's clock until the stream tells the fleet's
+	await page.route('**/api/stream', async (route) => {
+		await new Promise((told) => setTimeout(told, 800));
+		await route.continue();
+	});
+	await page.goto(`/?at=${Math.round(fleet.now / 1000) - 4 * 3600}`);
+	const laptop = page.getByRole('main').locator('[data-machine="laptop-mac"]');
+	await expect(laptop).toHaveAttribute('data-kind', 'up');
+	expect(Number(await slider(page).getAttribute('aria-valuemax'))).toBeLessThanOrEqual(fleet.now);
+});
+
 test('the month the alerts span is left with them, also after a reload', async ({
 	page,
 	fleet: _
