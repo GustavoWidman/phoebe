@@ -6,7 +6,7 @@
  * the public key the token names.
  */
 import { store } from '#lib/idb.ts';
-import type { Ms, Viewer } from '#lib/wire/types.ts';
+import type { Ms, Viewer } from '#lib/wire/model.ts';
 
 export interface Session {
 	token: string;

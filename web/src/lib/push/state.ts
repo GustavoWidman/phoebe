@@ -4,7 +4,7 @@
  * the device hashes its own the same way, so it tells "subscribed but not in the list" from
  * "on" without the server learning more than the hash.
  */
-import type { PushView } from '#lib/wire/types.ts';
+import type { PushView } from '#lib/wire/model.ts';
 
 /** `/api/push`'s answer */
 export type Server =

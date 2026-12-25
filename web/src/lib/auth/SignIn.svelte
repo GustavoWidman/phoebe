@@ -6,9 +6,10 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
 	import { date } from '#lib/derive/format.ts';
-	import { href, router } from '#lib/router.svelte.ts';
-	import Dot from '#lib/ui/Dot.svelte';
-	import Icon from '#lib/ui/Icon.svelte';
+	import { router } from '#lib/router.svelte.ts';
+	import Facts from '#lib/ui/Facts.svelte';
+	import Glyph from '#lib/ui/Glyph.svelte';
+	import Moon from '#lib/ui/Moon.svelte';
 	import { noun, standalone as isStandalone } from '#lib/ui/platform.ts';
 	import { back } from './access.ts';
 	import { device as stored } from './device.ts';
@@ -73,8 +74,7 @@
 	});
 	round();
 
-	async function copy(e: MouseEvent) {
-		e.preventDefault();
+	async function copy() {
 		if (!addr) return;
 		copied = true;
 		setTimeout(() => !gone && (copied = false), 1600);
@@ -83,101 +83,121 @@
 		} catch {}
 	}
 
-	const open = (e: MouseEvent) => (e.preventDefault(), router.go(after, true));
-	const where = after.screen === 'fleet' ? 'the fleet' : 'where you were';
+	const open = (e: MouseEvent) => (e.preventDefault(), router.open(after, true));
+	const where = after === '/' ? 'the fleet' : 'where you were';
 </script>
 
-<div class="ph">
-	<div class="scroll">
-		<div class="auth">
-			<span class="wm"><Icon name="moon" />phoebe</span>
-			{#if phase.kind === 'signed_in'}
-				{@const s = phase.session}
-				<div class="tb">
-					<h1>Signed in on the tailnet</h1>
-					<p class="sub">
-						This {device} can open phoebe from anywhere until
-						<span class="m">{date(s.viewer.expires_at)}</span>.
-					</p>
-				</div>
-				<dl class="kv">
-					<div>
-						<dt>account</dt>
-						<dd>{s.viewer.login}</dd>
-					</div>
-					<div>
-						<dt>device</dt>
-						<dd>
-							<span class="m">{s.viewer.device}</span>
-							<span class="mute">· {standalone ? 'Home Screen app' : 'browser'}</span>
-						</dd>
-					</div>
-					<div>
-						<dt>signed in via</dt>
-						<dd><span class="m">{name(s.via)}</span> <span class="mute">· tailnet</span></dd>
-					</div>
-					<div>
-						<dt>session</dt>
-						<dd>
-							{Math.round((s.viewer.expires_at - s.iat) / D)} days
-							<span class="mute">· then sign in on the tailnet again</span>
-						</dd>
-					</div>
-				</dl>
-				<a class="btn" href={href(after)} onclick={open}>Open {where}</a>
-				{#await import('#lib/push/Notifications.svelte') then m}
-					<m.default name={s.viewer.device} signin />
-				{/await}
+<main>
+	<span class="mark"><Moon size={22} />phoebe</span>
+	{#if phase.kind === 'signed_in'}
+		{@const s = phase.session}
+		<h1>Signed in</h1>
+		<p>
+			This {device} can open phoebe from anywhere until {date(s.viewer.expires_at)}. Each time it is
+			on the tailnet, that moves on.
+		</p>
+		<Facts
+			of={[
+				['Account', s.viewer.login],
+				['Device', s.viewer.device],
+				['Opened as', standalone ? 'Home Screen app' : 'browser'],
+				['Signed in through', name(s.via)]
+			]}
+		/>
+		<a class="btn primary" href={after} onclick={open}>Open {where}</a>
+		{#await import('#lib/push/Notifications.svelte') then m}
+			<m.default name={s.viewer.device} />
+		{/await}
+	{:else}
+		{#if phase.kind === 'refused'}
+			<h1>This {device} may not sign in</h1>
+			<p>
+				{name(phase.via)} answered on the tailnet, but the tailnet's policy gives this {device} no access
+				to phoebe.
+			</p>
+		{:else if expired}
+			<h1>Your session ended</h1>
+			<p>
+				It lasts 7 days from the last time this {device} was on the tailnet. Turn on Tailscale and phoebe
+				signs in by itself.
+			</p>
+		{:else}
+			<h1>Turn on Tailscale to sign in</h1>
+			<p>
+				phoebe signs in by itself once this {device} is on the tailnet, and then works from anywhere for
+				7 days.
+			</p>
+		{/if}
+		<p class="status" role="status">
+			{#if phase.kind === 'signing'}
+				<Glyph is="ok" />Signing in through {name(phase.via)}
+			{:else if phase.kind === 'refused'}
+				<Glyph is="bad" />{phase.why}
+			{:else if phase.checked === null}
+				<Glyph is="unknown" />Looking for the tailnet
 			{:else}
-				<div class="tb">
-					{#if phase.kind === 'refused'}
-						<h1>This {device} may not sign in</h1>
-						<p class="sub">
-							{name(phase.via)} answered on the tailnet, but the tailnet policy grants this {device}
-							no access to phoebe. Once it does, try again.
-						</p>
-					{:else if expired}
-						<h1>Your session ended</h1>
-						<p class="sub">
-							A session lasts 7 days from the last time this {device} was on the tailnet. Turn on Tailscale
-							and phoebe signs in again by itself.
-						</p>
-					{:else}
-						<h1>Open this on your tailnet to sign in</h1>
-						<p class="sub">
-							This address is public, so it cannot start a session. Sign in once from a device on
-							the tailnet; the session then works from anywhere for 7 days.
-						</p>
-					{/if}
-				</div>
-				{#if phase.kind !== 'refused'}
-					<ol class="steps">
-						<li><span class="m">01</span>Turn on Tailscale on this {device}.</li>
-						<li><span class="m">02</span>Let phoebe ask the tailnet address below.</li>
-						<li><span class="m">03</span>It signs in by itself, and works anywhere after.</li>
-					</ol>
-				{/if}
-				<a class="addr" href={addr ?? '/signin'} onclick={copy}>
-					<span class="m ell">{addr ?? 'asking for the tailnet address…'}</span>
-					<span class="cp m">{copied ? 'copied' : 'copy'}</span>
-				</a>
-				<p class="probe m">
-					{#if phase.kind === 'signing'}
-						<Dot s="acc" /><span>on the tailnet · signing in through {name(phase.via)}</span>
-					{:else if phase.kind === 'refused'}
-						<Dot s="bad" /><span>refused by {name(phase.via)} · {phase.why}</span>
-					{:else if phase.checked === null}
-						<Dot s="idle" /><span>asking the tailnet…</span>
-					{:else}
-						<Dot s="idle" /><span>
-							{phase.failure ?? 'not on the tailnet'} · checked {checked ?? 0}s ago
-						</span>
-					{/if}
-				</p>
-				{#if phase.kind === 'refused'}
-					<a class="btn" href="/signin" onclick={(e) => (e.preventDefault(), again())}>Try again</a>
-				{/if}
+				<Glyph is="unknown" />{phase.failure ?? 'Not on the tailnet yet'}, checked {checked ?? 0}s
+				ago
 			{/if}
-		</div>
-	</div>
-</div>
+		</p>
+		{#if phase.kind === 'refused'}
+			<button class="btn" type="button" onclick={again}>Try again</button>
+		{/if}
+		{#if addr}
+			<button class="address" type="button" onclick={copy}>
+				<span class="m ell">{addr}</span><b>{copied ? 'Copied' : 'Copy'}</b>
+			</button>
+		{/if}
+	{/if}
+</main>
+
+<style>
+	main {
+		display: grid;
+		align-content: center;
+		gap: 16px;
+		max-width: 400px;
+		min-height: 100dvh;
+		margin: 0 auto;
+		padding: 48px 20px;
+	}
+	.mark {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		margin-bottom: 8px;
+		font-size: 16px;
+		font-weight: 600;
+		letter-spacing: -0.01em;
+	}
+	p {
+		color: var(--ink2);
+		text-wrap: pretty;
+	}
+	.status {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		color: var(--mute);
+		font-variant-numeric: tabular-nums;
+	}
+	.address {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		height: 44px;
+		padding: 0 12px;
+		border: 1px solid var(--rule);
+		border-radius: 12px;
+		font-size: 13px;
+	}
+	.address span {
+		flex: 1;
+		color: var(--ink2);
+	}
+	.address b {
+		min-width: 46px;
+		font-weight: 500;
+		text-align: right;
+	}
+</style>
