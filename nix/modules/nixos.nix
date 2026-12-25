@@ -9,6 +9,8 @@
 }:
 let
   cfg = config.services.phoebe;
+  inherit (cfg.alerting) receivers;
+  credential = name: "phoebe-receiver-${name}";
   generated = import ./config.nix {
     inherit lib cfg;
     listen = "0.0.0.0";
@@ -16,6 +18,7 @@ let
       loki = config.services.loki.dataDir;
       vector = "/var/lib/vector";
     };
+    urlFile = name: "/run/credentials/alertmanager.service/${credential name}";
   };
   inherit (generated) ports isNode;
   json = name: value: pkgs.writeText name (builtins.toJSON value);
@@ -92,6 +95,16 @@ in
             "--cluster.advertise-address=${generated.me.address}:${toString ports.cluster}"
           ];
         };
+
+        # systemd leaves out a credential it cannot find in /run/credstore,
+        # where a missing file named by its path fails the start, and every
+        # other receiver with it
+        systemd.tmpfiles.rules = lib.mapAttrsToList (
+          name: receiver: "L+ /run/credstore/${credential name} - - - - ${receiver.urlFile}"
+        ) receivers;
+        systemd.services.alertmanager.serviceConfig.LoadCredential = map credential (
+          lib.attrNames receivers
+        );
 
         services.loki = {
           enable = true;

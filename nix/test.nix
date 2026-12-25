@@ -141,6 +141,16 @@ let
         (browser pkgs)
       ];
 
+      # the first posts to the fake push service, which logs it. the second's
+      # secret does not exist, which must not keep the others from theirs
+      services.phoebe.alerting.receivers = {
+        responder = {
+          urlFile = "${pkgs.writeText "responder-url" "http://127.0.0.1:8088/hook"}";
+          severities = [ "page" ];
+        };
+        missing.urlFile = "/run/no-such-secret";
+      };
+
       services.phoebe.web = {
         enable = true;
         publicOrigin = "https://phoebe.test";
@@ -286,13 +296,17 @@ in
         node.log(node.succeed("journalctl -u phoebe-web --no-pager | tail -n 30"))
         raise AssertionError(f"{node.name} never streamed it; the last was {json.dumps(last)}")
 
-    def pushes():
-        """every push the nodes' push services got, with the node that got it"""
+    def posted(log):
+        """every line of a log of the nodes' push services, with the node that wrote it"""
         seen = []
         for node in nodes:
-            lines = node.succeed("cat /var/lib/fake-push/seen.jsonl 2>/dev/null || true").splitlines()
+            lines = node.succeed(f"cat /var/lib/fake-push/{log}.jsonl 2>/dev/null || true").splitlines()
             seen += [(node.name, json.loads(line)) for line in lines]
         return seen
+
+    def pushes():
+        """every push the nodes' push services got, with the node that got it"""
+        return posted("seen")
 
     start_all()
     for node in nodes:
@@ -413,6 +427,16 @@ in
         assert notification["navigate"] == f"https://phoebe.test/alerts/{name}", notification
         assert notification["tag"] == name, notification
         assert notification["title"] == "demo failed on agent", notification
+
+    with subtest("a receiver with its URL in a file gets it once too, beside one whose file is missing"):
+        hooks = [
+            hook for _, hook in posted("hooks")
+            if hook["commonLabels"].get("service") == "demo"
+        ]
+        assert len(hooks) == 1, hooks
+        assert (hooks[0]["receiver"], hooks[0]["status"]) == ("responder", "firing"), hooks
+        labels = hooks[0]["commonLabels"]
+        assert (labels["alertname"], labels["machine"], labels["severity"]) == ("UnitFailed", "agent", "page"), labels
 
     with subtest("both nodes' timelines show who pushed it, from their own loki"):
         notified = (

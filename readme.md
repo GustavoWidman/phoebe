@@ -203,6 +203,23 @@ machine going down is one notification. that only works because
 a minute, and a heartbeat goes missing with the scrape that lost it, and all
 three rules wait 5 minutes.
 
+`alerting.receivers` adds webhooks beside that one, for a program that acts on
+an alert instead of showing it. every node needs the same ones, since any node
+may be the one that posts.
+
+```nix
+services.phoebe.alerting.receivers.responder = {
+  urlFile = "/run/agenix/responder-url"; # the URL alone, nothing else
+  severities = [ "page" ];               # both when left out
+};
+```
+
+a webhook's URL is often its only password, so it comes from a file and stays
+out of the nix store. alertmanager opens the file each time it posts. on nixos
+what it opens is systemd's copy, made when `alertmanager.service` starts, so a
+new URL takes a restart of it. while the file is missing, alertmanager logs an
+error for that receiver alone and the others get theirs.
+
 ## the app
 
 `phoebe web` is the app the fleet is read through: a server next to every

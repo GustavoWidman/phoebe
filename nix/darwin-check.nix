@@ -98,6 +98,7 @@ pkgs.runCommandLocal "phoebe-darwin-module"
             "/var/lib/jobs/*/metrics"
           ];
           services.phoebe.node.logsDiskLimit = 0.95;
+          services.phoebe.alerting.receivers.responder.urlFile = "/run/agenix/responder-url";
           services.phoebe.web = {
             enable = true;
             publicOrigin = "https://phoebe.example.com";
@@ -170,7 +171,10 @@ pkgs.runCommandLocal "phoebe-darwin-module"
     args $node phoebe-web | grep -qF -- '--tunnel-id 6f1c2a9e-3b7d-4e58-9a0c-d2e4f6a8b1c3 --tunnel-credentials-file /run/agenix/phoebe-tunnel --cloudflared /nix/store/'
     args $node phoebe-web | grep -qF -- "--push-key-file /run/agenix/phoebe-vapid --push-subscriptions-file /run/agenix/phoebe-push-subscriptions --push-edit 'agenix -e secrets/phoebe-push-subscriptions.age'"
     jq -e '.daemons["phoebe-web-cert"].StartInterval == 3600' $node
-    jq -e '.alertmanager.receivers[0].webhook_configs == [{url: "http://127.0.0.1:7981/hook", send_resolved: true}]' $node
+    jq -e '.alertmanager.receivers | map({(.name): .webhook_configs}) | add == {
+      phoebe: [{url: "http://127.0.0.1:7981/hook", send_resolved: true}],
+      responder: [{url_file: "/run/agenix/responder-url", send_resolved: true}]
+    }' $node
     jq -e '.daemons["phoebe-web"].StandardOutPath == "/var/log/phoebe-web.log"' $node
     # the node exporter serves phoebe's own textfiles, then the machine's
     jq -e '.exporter == {listenAddress: "100.64.0.2", port: 9100,
