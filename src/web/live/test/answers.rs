@@ -8,10 +8,9 @@ use crate::web::{
     live::{
         alertmanager,
         alerts::{self, NoticeLine, Sources},
-        charts, logs, loki,
+        charts,
         prometheus::{self, Labels},
     },
-    query::LogQuery,
     wire::*,
 };
 
@@ -248,50 +247,6 @@ fn a_timeline_is_each_nodes_pending_firing_and_resolved_of_its_episode() {
     assert_eq!(kinds(&timeline(fired.0)), ["pending", "firing"]);
 }
 
-#[test]
-fn a_journal_line_takes_the_level_it_writes() {
-    let entries = loki::streams(&Recorded::file("loki/journal.json")).unwrap();
-    assert!(!entries.is_empty());
-    let lines: Vec<LogLine> = entries.iter().map(loki::Entry::log_line).collect();
-    for line in &lines {
-        assert_eq!(
-            (line.machine.0.as_str(), line.unit.as_str()),
-            ("lab", "loki.service")
-        );
-    }
-    // the journal files loki's `level=warn` at info
-    let warned = lines
-        .iter()
-        .find(|line| line.text.starts_with("level=warn"))
-        .unwrap();
-    assert_eq!(warned.level, Level::Warn);
-}
-
-#[test]
-fn a_darwin_line_is_its_file_without_its_colors() {
-    let entries = loki::streams(&Recorded::file("loki/files.json")).unwrap();
-    assert!(!entries.is_empty());
-    for line in entries.iter().map(loki::Entry::log_line) {
-        assert_eq!(line.unit, "/var/log/coeusd.log");
-        assert!(!line.text.contains('\u{1b}'), "{:?}", line.text);
-    }
-    let info = entries
-        .iter()
-        .map(loki::Entry::log_line)
-        .find(|line| line.text.contains(" INFO "))
-        .unwrap();
-    assert_eq!(info.level, Level::Info);
-}
-
-#[test]
-fn a_tails_batch_is_oldest_first() {
-    let entries = loki::tailed(&Recorded::file("loki/tail.json")).unwrap();
-    assert!(entries.len() > 1);
-    let lines = logs::batch(entries, 5);
-    assert_eq!(lines.len(), 5);
-    assert!(lines.windows(2).all(|pair| pair[0].at <= pair[1].at));
-}
-
 /// the one chart of `of` whose series answered `answers`
 fn chart(of: &Subject, metric: Metric, answers: &[Vec<prometheus::Range>], grid: &Grid) -> Chart {
     let registry = Recorded::load().registry;
@@ -412,106 +367,4 @@ fn a_notice_line_is_found_wherever_the_logger_put_it() {
     );
     assert_eq!(NoticeLine::find(&logged), Some(notice));
     assert_eq!(NoticeLine::find("notice of something else"), None);
-}
-
-/// a log query, its service as `<machine>/<name>`
-fn query(machine: Option<&str>, service: Option<&str>, q: Option<&str>) -> LogQuery {
-    LogQuery {
-        machine: machine.map(Hostname::from),
-        unit: None,
-        service: service.map(|path| ServiceId::parse(path).unwrap()),
-        q: q.map(str::to_owned),
-    }
-}
-
-#[test]
-fn a_log_query_is_one_logql() {
-    let registry = Recorded::load().registry;
-    let logql = |machine, service, q| logs::logql(&registry, &query(machine, service, q));
-    assert_eq!(logql(None, None, None).unwrap(), r#"{machine=~".+"}"#);
-    assert_eq!(
-        logql(None, Some("oracle-1/heimdall"), None).unwrap(),
-        r#"{machine="oracle-1", unit="heimdall.service"}"#
-    );
-    assert_eq!(
-        logql(None, Some("oracle-2/tailscale-proxy"), Some("a.b")).unwrap(),
-        r#"{machine=~".+"} |~ "(?i)(tailscale\\.r3dlust\\.com)" |~ "(?i)a\\.b""#
-    );
-    assert_eq!(
-        logql(Some("lab"), Some("oracle-1/heimdall"), None),
-        Err(crate::web::query::Refusal::Invalid(
-            "heimdall on oracle-1 does not run on lab".into()
-        ))
-    );
-    // heimdall runs on oracle-1 alone
-    assert_eq!(
-        logql(None, Some("oracle-2/heimdall"), None),
-        Err(crate::web::query::Refusal::Missing(
-            "no service heimdall on oracle-2".into()
-        ))
-    );
-    assert!(logql(Some("nope"), None, None).is_err());
-    assert_eq!(
-        logs::notices(&registry, Some(&AlertId::from("ab"))),
-        [
-            r#"{unit="phoebe-web.service"} |= "notice {\"alert\":\"ab\"""#,
-            r#"{file="/var/log/phoebe-web.log"} |= "notice {\"alert\":\"ab\"""#,
-        ]
-    );
-}
-
-fn entry(ns: i64, line: &str) -> loki::Entry {
-    loki::Entry {
-        ns,
-        labels: Labels::from([("machine".into(), "lab".into())]),
-        line: line.into(),
-    }
-}
-
-/// lines that share a nanosecond split across pages without one lost or shown twice
-#[test]
-fn a_page_ends_between_lines_of_the_same_moment() {
-    let lines = [
-        entry(3, "c"),
-        entry(2, "b1"),
-        entry(2, "b2"),
-        entry(2, "b3"),
-        entry(1, "a"),
-    ];
-    let first = logs::page(lines.to_vec(), None, 2);
-    assert_eq!(
-        first
-            .lines
-            .iter()
-            .map(|l| l.text.as_str())
-            .collect::<Vec<_>>(),
-        ["c", "b1"]
-    );
-    let before = logs::Cursor::parse(first.before.as_deref().unwrap()).unwrap();
-    // loki answers the next page up to and including that moment
-    let rest: Vec<_> = lines
-        .iter()
-        .filter(|e| e.ns <= before.ns)
-        .cloned()
-        .collect();
-    let second = logs::page(rest.clone(), Some(before), 2);
-    assert_eq!(
-        second
-            .lines
-            .iter()
-            .map(|l| l.text.as_str())
-            .collect::<Vec<_>>(),
-        ["b2", "b3"]
-    );
-    let before = logs::Cursor::parse(second.before.as_deref().unwrap()).unwrap();
-    let third = logs::page(rest, Some(before), 2);
-    assert_eq!(
-        third
-            .lines
-            .iter()
-            .map(|l| l.text.as_str())
-            .collect::<Vec<_>>(),
-        ["a"]
-    );
-    assert_eq!(third.before, None);
 }

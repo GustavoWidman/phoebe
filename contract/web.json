@@ -1898,72 +1898,361 @@
   "logs": {
     "lines": [
       {
-        "at": 1795629510200,
+        "id": "1795631927934000000-136f2a9fd4715819",
+        "at": 1795631927934,
         "machine": "oracle-1",
-        "unit": "systemd",
-        "level": "error",
-        "text": "lavalink.service: Failed with result 'exit-code'."
+        "unit": "heimdall.service",
+        "level": "info",
+        "text": "request finished",
+        "fields": [
+          [
+            "http.method",
+            "GET"
+          ],
+          [
+            "http.path",
+            "/api/health"
+          ],
+          [
+            "http.status",
+            "200"
+          ],
+          [
+            "took_ms",
+            "8"
+          ]
+        ]
       },
       {
-        "at": 1795629510000,
+        "id": "1795631902795000000-fb42a4fcf6b446d3",
+        "at": 1795631902795,
         "machine": "oracle-1",
-        "unit": "systemd",
-        "level": "error",
-        "text": "lavalink.service: Start request repeated too quickly."
+        "unit": "heimdall.service",
+        "level": "info",
+        "text": "request finished",
+        "fields": [
+          [
+            "http.method",
+            "GET"
+          ],
+          [
+            "http.path",
+            "/api/health"
+          ],
+          [
+            "http.status",
+            "200"
+          ],
+          [
+            "took_ms",
+            "4"
+          ]
+        ]
       },
       {
-        "at": 1795629505800,
+        "id": "1795631222415000000-e18f2086771c8aac",
+        "at": 1795631222415,
         "machine": "oracle-1",
-        "unit": "systemd",
-        "level": "error",
-        "text": "lavalink.service: Main process exited, code=exited, status=1/FAILURE"
+        "unit": "heimdall.service",
+        "level": "info",
+        "text": "request finished",
+        "fields": [
+          [
+            "http.method",
+            "GET"
+          ],
+          [
+            "http.path",
+            "/api/health"
+          ],
+          [
+            "http.status",
+            "200"
+          ],
+          [
+            "took_ms",
+            "6"
+          ]
+        ]
       },
       {
-        "at": 1795629505500,
+        "id": "1795631005590000000-bb28b097a739c251",
+        "at": 1795631005590,
         "machine": "oracle-1",
-        "unit": "lavalink.service",
-        "level": "error",
-        "text": "java.lang.OutOfMemoryError: Java heap space"
+        "unit": "heimdall.service",
+        "level": "info",
+        "text": "request finished",
+        "fields": [
+          [
+            "http.method",
+            "GET"
+          ],
+          [
+            "http.path",
+            "/api/health"
+          ],
+          [
+            "http.status",
+            "200"
+          ],
+          [
+            "took_ms",
+            "7"
+          ]
+        ]
       },
       {
-        "at": 1795629489500,
+        "id": "1795630872283000000-445675ad35dd75ec",
+        "at": 1795630872283,
         "machine": "oracle-1",
-        "unit": "systemd",
-        "level": "warn",
-        "text": "lavalink.service: Scheduled restart job, restart counter is at 4."
+        "unit": "heimdall.service",
+        "level": "info",
+        "text": "request finished",
+        "fields": [
+          [
+            "http.method",
+            "GET"
+          ],
+          [
+            "http.path",
+            "/api/health"
+          ],
+          [
+            "http.status",
+            "200"
+          ],
+          [
+            "took_ms",
+            "5"
+          ]
+        ]
       },
       {
-        "at": 1795629485300,
+        "id": "1795630293889000000-23a0193d2335398c",
+        "at": 1795630293889,
         "machine": "oracle-1",
-        "unit": "systemd",
-        "level": "error",
-        "text": "lavalink.service: Main process exited, code=exited, status=1/FAILURE"
+        "unit": "heimdall.service",
+        "level": "info",
+        "text": "request finished",
+        "fields": [
+          [
+            "http.method",
+            "GET"
+          ],
+          [
+            "http.path",
+            "/api/health"
+          ],
+          [
+            "http.status",
+            "200"
+          ],
+          [
+            "took_ms",
+            "8"
+          ]
+        ]
       }
     ],
-    "before": "1795629485300-9e2a03127307bc66"
+    "before": "1795630293889000000-23a0193d2335398c",
+    "searched_to": 1795630293889
   },
   "tail": [
     {
       "kind": "lines",
       "lines": [
         {
-          "at": 1795629510000,
+          "id": "1795631902795000000-fb42a4fcf6b446d3",
+          "at": 1795631902795,
           "machine": "oracle-1",
-          "unit": "systemd",
-          "level": "error",
-          "text": "lavalink.service: Start request repeated too quickly."
+          "unit": "heimdall.service",
+          "level": "info",
+          "text": "request finished",
+          "fields": [
+            [
+              "http.method",
+              "GET"
+            ],
+            [
+              "http.path",
+              "/api/health"
+            ],
+            [
+              "http.status",
+              "200"
+            ],
+            [
+              "took_ms",
+              "4"
+            ]
+          ]
         },
         {
-          "at": 1795629510200,
+          "id": "1795631927934000000-136f2a9fd4715819",
+          "at": 1795631927934,
           "machine": "oracle-1",
-          "unit": "systemd",
-          "level": "error",
-          "text": "lavalink.service: Failed with result 'exit-code'."
+          "unit": "heimdall.service",
+          "level": "info",
+          "text": "request finished",
+          "fields": [
+            [
+              "http.method",
+              "GET"
+            ],
+            [
+              "http.path",
+              "/api/health"
+            ],
+            [
+              "http.status",
+              "200"
+            ],
+            [
+              "took_ms",
+              "8"
+            ]
+          ]
         }
       ]
     },
     {
       "kind": "expired"
+    }
+  ],
+  "log_context": {
+    "newer": [
+      {
+        "id": "1795629505500004000-3a7b94d42c8f5cb8",
+        "at": 1795629505500,
+        "machine": "oracle-1",
+        "unit": "lavalink.service",
+        "level": "error",
+        "text": "\tat com.sedmelluq.discord.lavaplayer.tools.io.MessageInput.next(MessageInput.java:44)",
+        "more": true
+      },
+      {
+        "id": "1795629505500003000-c8535869356fcc56",
+        "at": 1795629505500,
+        "machine": "oracle-1",
+        "unit": "lavalink.service",
+        "level": "error",
+        "text": "Caused by: java.io.IOException: track buffer full",
+        "more": true
+      }
+    ],
+    "line": {
+      "id": "1795629505500002000-b4d0c16c12f4cc57",
+      "at": 1795629505500,
+      "machine": "oracle-1",
+      "unit": "lavalink.service",
+      "level": "error",
+      "text": "\tat lavalink.server.player.AudioLoader.load(AudioLoader.kt:61)",
+      "more": true
+    },
+    "older": [
+      {
+        "id": "1795629505500001000-ff642ccd4257db6d",
+        "at": 1795629505500,
+        "machine": "oracle-1",
+        "unit": "lavalink.service",
+        "level": "error",
+        "text": "\tat java.base/java.util.Arrays.copyOf(Arrays.java:3537)",
+        "more": true
+      },
+      {
+        "id": "1795629505500000000-b17dc208920da6f0",
+        "at": 1795629505500,
+        "machine": "oracle-1",
+        "unit": "lavalink.service",
+        "level": "error",
+        "text": "java.lang.OutOfMemoryError: Java heap space"
+      }
+    ]
+  },
+  "log_volume": {
+    "from": 1795628520000,
+    "step_ms": 60000,
+    "error": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "warn": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "other": [
+      14,
+      19,
+      14,
+      16,
+      13,
+      16
+    ]
+  },
+  "log_sources": [
+    {
+      "machine": "altar",
+      "unit": "/var/log/agents.log",
+      "service": null,
+      "lines": 2540,
+      "errors": 0
+    },
+    {
+      "machine": "altar",
+      "unit": "/var/log/coeusd.log",
+      "service": null,
+      "lines": 1195,
+      "errors": 0
+    },
+    {
+      "machine": "altar",
+      "unit": "/var/log/nix-daemon.log",
+      "service": null,
+      "lines": 1189,
+      "errors": 0
+    },
+    {
+      "machine": "desktop-nixos",
+      "unit": "NetworkManager.service",
+      "service": null,
+      "lines": 314,
+      "errors": 0
+    },
+    {
+      "machine": "desktop-nixos",
+      "unit": "tailscaled.service",
+      "service": null,
+      "lines": 312,
+      "errors": 0
+    },
+    {
+      "machine": "desktop-nixos",
+      "unit": "coeusd.service",
+      "service": null,
+      "lines": 298,
+      "errors": 0
+    },
+    {
+      "machine": "desktop-nixos",
+      "unit": "systemd",
+      "service": null,
+      "lines": 1,
+      "errors": 0
+    },
+    {
+      "machine": "desktop-nixos",
+      "unit": "systemd-logind.service",
+      "service": null,
+      "lines": 1,
+      "errors": 0
     }
   ],
   "alerts": [
@@ -2255,6 +2544,7 @@
     ],
     "lines": [
       {
+        "id": "1795632118000000000-9f3c1a5be0274d68",
         "at": 1795632118000,
         "machine": "lab",
         "unit": "coeusd.service",

@@ -31,7 +31,7 @@ use tower_http::{
 use super::{
     feed::Frame,
     push::Push,
-    query::{AlertsQuery, ChartsQuery, LogPageQuery, LogQuery},
+    query::{AlertsQuery, ChartsQuery, LogAroundQuery, LogPageQuery, LogTailQuery, LogVolumeQuery},
     session::Sessions,
     source::Source,
     wire::{AlertId, Hello, LogEvent, Ms, SCHEMA, StreamEvent},
@@ -88,6 +88,9 @@ pub fn router(source: Source, settings: Settings) -> Router {
         .route("/charts", get(charts))
         .route("/logs", get(logs))
         .route("/logs/tail", get(tail))
+        .route("/logs/around", get(logs_around))
+        .route("/logs/volume", get(log_volume))
+        .route("/logs/sources", get(log_sources))
         .route("/alerts", get(alerts))
         .route("/alerts/{id}", get(alert))
         .route("/push", get(push))
@@ -327,7 +330,7 @@ async fn logs(_: Signed, State(app): State<Shared>, Query(query): Query<LogPageQ
 async fn tail(
     signed: Signed,
     State(app): State<Shared>,
-    Query(query): Query<LogQuery>,
+    Query(query): Query<LogTailQuery>,
 ) -> Response {
     match app.source.tail(&query).await {
         Ok(lines) => events(expiring(
@@ -335,6 +338,37 @@ async fn tail(
             signed.expires,
             message(&LogEvent::Expired),
         )),
+        Err(refusal) => refusal.into_response(),
+    }
+}
+
+async fn logs_around(
+    _: Signed,
+    State(app): State<Shared>,
+    Query(query): Query<LogAroundQuery>,
+) -> Response {
+    app.source
+        .logs_around(&query)
+        .await
+        .map(Json)
+        .into_response()
+}
+
+async fn log_volume(
+    _: Signed,
+    State(app): State<Shared>,
+    Query(query): Query<LogVolumeQuery>,
+) -> Response {
+    app.source
+        .log_volume(&query)
+        .await
+        .map(Json)
+        .into_response()
+}
+
+async fn log_sources(_: Signed, State(app): State<Shared>) -> Response {
+    match app.source.log_sources().await {
+        Ok(sources) => Json(&*sources).into_response(),
         Err(refusal) => refusal.into_response(),
     }
 }

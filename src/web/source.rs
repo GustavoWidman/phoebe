@@ -9,8 +9,13 @@ use super::{
     feed::Feed,
     fixture::Fixture,
     live::Live,
-    query::{AlertsQuery, ChartsQuery, LogPageQuery, LogQuery, Refusal},
-    wire::{Alert, AlertDetail, AlertId, Charts, LogEvent, LogPage, Trends},
+    query::{
+        AlertsQuery, ChartsQuery, LogAroundQuery, LogPageQuery, LogTailQuery, LogVolumeQuery, Refusal,
+    },
+    wire::{
+        Alert, AlertDetail, AlertId, Charts, LogContext, LogEvent, LogPage, LogSource, LogVolume,
+        Trends,
+    },
 };
 
 #[derive(Clone)]
@@ -49,10 +54,34 @@ impl Source {
         }
     }
 
-    pub async fn tail(&self, query: &LogQuery) -> Result<BoxStream<'static, LogEvent>, Refusal> {
+    pub async fn tail(
+        &self,
+        query: &LogTailQuery,
+    ) -> Result<BoxStream<'static, LogEvent>, Refusal> {
         match self {
             Self::Fixture(fixture) => Ok(fixture.tail(query)?.boxed()),
             Self::Live(live) => Ok(live.tail(query).await?.boxed()),
+        }
+    }
+
+    pub async fn logs_around(&self, query: &LogAroundQuery) -> Result<LogContext, Refusal> {
+        match self {
+            Self::Fixture(fixture) => fixture.logs_around(query),
+            Self::Live(live) => live.logs_around(query).await,
+        }
+    }
+
+    pub async fn log_volume(&self, query: &LogVolumeQuery) -> Result<LogVolume, Refusal> {
+        match self {
+            Self::Fixture(fixture) => fixture.log_volume(query),
+            Self::Live(live) => live.log_volume(query).await,
+        }
+    }
+
+    pub async fn log_sources(&self) -> Result<Arc<Vec<LogSource>>, Refusal> {
+        match self {
+            Self::Fixture(fixture) => Ok(Arc::new(fixture.log_sources())),
+            Self::Live(live) => live.log_sources().await,
         }
     }
 

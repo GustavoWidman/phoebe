@@ -1373,6 +1373,7 @@ dependencies = [
  "log",
  "p256",
  "rcgen",
+ "regex",
  "reqwest",
  "rustix",
  "rustls",

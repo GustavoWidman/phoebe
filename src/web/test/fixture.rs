@@ -239,7 +239,7 @@ async fn a_machine_lists_its_volumes() {
 }
 
 /// the lines of `metric` in an answer of `/api/charts`
-fn lines<'a>(charts: &'a Value, metric: &str) -> &'a Vec<Value> {
+fn drawn<'a>(charts: &'a Value, metric: &str) -> &'a Vec<Value> {
     charts["charts"]
         .as_array()
         .unwrap()
@@ -284,7 +284,7 @@ async fn a_machines_charts_come_in_one_answer() {
         ("net", vec!["rx", "tx"]),
         ("io", vec!["read", "write"]),
     ] {
-        let lines = lines(&lab, metric);
+        let lines = drawn(&lab, metric);
         let named: Vec<&Value> = lines.iter().map(|line| &line["name"]).collect();
         assert_eq!(named, names);
         for line in lines {
@@ -304,7 +304,7 @@ async fn a_resting_machine_has_no_values() {
     let router = simulated();
     let charts = json(&router, "/api/charts?of=machine:laptop-mac&range=6h").await;
     let asleep = brt(13, 5, 0);
-    let values = lines(&charts, "mem")[0]["values"].as_array().unwrap();
+    let values = drawn(&charts, "mem")[0]["values"].as_array().unwrap();
     for (at, value) in moments(&charts).into_iter().zip(values) {
         assert_eq!(value.is_null(), at >= asleep, "at {at}");
     }
@@ -317,7 +317,7 @@ async fn the_fleets_charts_have_a_line_per_machine() {
     assert_eq!(charts["of"], "fleet");
     assert_eq!(metrics(&charts), ["cpu", "mem", "disk", "load", "net"]);
     for metric in metrics(&charts) {
-        let named: Vec<&Value> = lines(&charts, metric)
+        let named: Vec<&Value> = drawn(&charts, metric)
             .iter()
             .map(|line| &line["name"])
             .collect();
@@ -345,7 +345,7 @@ async fn a_latency_line_tells_when_its_node_failed() {
     .await;
     let lost = brt(15, 21, 2);
     let moments = moments(&charts);
-    let latency = lines(&charts, "latency");
+    let latency = drawn(&charts, "latency");
     assert_eq!(latency.len(), 4);
     for line in latency {
         if line["name"] != "lab" {
@@ -498,13 +498,12 @@ async fn logs_narrow_to_what_is_asked() {
     let router = simulated();
     let oom = json(&router, "/api/logs?machine=oracle-1&q=outofmemoryerror").await;
     assert_eq!(oom["lines"].as_array().unwrap().len(), 5);
-    assert!(oom["before"].is_null());
+    assert!(oom.get("before").is_none());
     for line in oom["lines"].as_array().unwrap() {
         assert_eq!(line["level"], "error");
         assert_eq!(line["unit"], "lavalink.service");
     }
 
-    // systemd's lines about the unit count as the unit's
     let lavalink = json(&router, "/api/logs?service=oracle-1/lavalink&limit=1000").await;
     let units: std::collections::BTreeSet<&str> = lavalink["lines"]
         .as_array()
@@ -512,7 +511,7 @@ async fn logs_narrow_to_what_is_asked() {
         .iter()
         .map(|line| line["unit"].as_str().unwrap())
         .collect();
-    assert_eq!(units, ["lavalink.service", "systemd"].into());
+    assert_eq!(units, ["lavalink.service"].into());
 
     // a service with no unit is the lines that name its hosts
     let portfolio = json(
@@ -521,10 +520,7 @@ async fn logs_narrow_to_what_is_asked() {
     )
     .await;
     for line in portfolio["lines"].as_array().unwrap() {
-        assert!(
-            line["text"].as_str().unwrap().contains("r3dlust.com"),
-            "{line}"
-        );
+        assert!(line.to_string().contains("r3dlust.com"), "{line}");
     }
 
     assert_eq!(
@@ -576,6 +572,258 @@ async fn the_tail_sends_the_lines_the_clock_passes() {
         .collect();
     assert!(!arrived.is_empty());
     assert_eq!(tailed, arrived);
+}
+
+fn lines(answer: &Value) -> &Vec<Value> {
+    answer["lines"].as_array().unwrap()
+}
+
+#[tokio::test]
+async fn a_level_is_the_least_severe_wanted() {
+    let router = simulated();
+    for (level, admitted) in [
+        ("error", vec!["error"]),
+        ("warn", vec!["error", "warn"]),
+        ("info", vec!["error", "warn", "info"]),
+        ("debug", vec!["error", "warn", "info", "debug"]),
+    ] {
+        let page = json(&router, &format!("/api/logs?level={level}&limit=1000")).await;
+        let shown: std::collections::BTreeSet<&str> = lines(&page)
+            .iter()
+            .map(|line| line["level"].as_str().unwrap())
+            .collect();
+        assert_eq!(shown, admitted.into_iter().collect(), "{level}");
+    }
+    assert_eq!(
+        get(&router, "/api/logs?level=loud").await.0,
+        StatusCode::BAD_REQUEST
+    );
+}
+
+#[tokio::test]
+async fn picks_take_several_and_leave_out() {
+    let router = simulated();
+    let machines = |page: &Value| -> std::collections::BTreeSet<String> {
+        lines(page)
+            .iter()
+            .map(|line| line["machine"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let two = json(&router, "/api/logs?machine=lab,oracle-1&limit=300").await;
+    assert_eq!(machines(&two), ["lab".to_owned(), "oracle-1".into()].into());
+    let rest = json(&router, "/api/logs?machine=!lab,!oracle-1&limit=300").await;
+    assert!(!machines(&rest).contains("lab") && machines(&rest).contains("oracle-2"));
+    let quiet = json(&router, "/api/logs?machine=lab&unit=!taproot.service").await;
+    assert!(
+        lines(&quiet)
+            .iter()
+            .all(|line| line["unit"] != "taproot.service")
+    );
+    // a darwin unit goes back in as it came out, or as launchd's label
+    let file = json(&router, "/api/logs?unit=/var/log/coeusd.log&limit=20").await;
+    let label = json(&router, "/api/logs?unit=org.nixos.coeusd&limit=20").await;
+    assert!(!lines(&file).is_empty());
+    assert_eq!(file, label);
+}
+
+#[tokio::test]
+async fn a_search_takes_words_phrases_and_expressions() {
+    let router = simulated();
+    let found = |q: &'static str| {
+        let router = router.clone();
+        async move {
+            let page = json(&router, &format!("/api/logs?raw=1&limit=1000&q={q}")).await;
+            lines(&page)
+                .iter()
+                .map(|line| line["text"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        }
+    };
+    // every word, in any order and case
+    let both = found("LOST%20peer").await;
+    assert!(!both.is_empty());
+    assert!(
+        both.iter()
+            .all(|text| text.contains("lost") && text.contains("peer"))
+    );
+    assert_eq!(found("%22lost%20peer%22").await, Vec::<String>::new());
+    let one = found("peer%20-lost").await;
+    assert!(!one.is_empty() && one.iter().all(|text| !text.contains("lost")));
+    let expression = found("/port%203%5Cd%7B4%7D%20/").await;
+    assert!(!expression.is_empty());
+    assert!(expression.iter().all(|text| text.contains("port 3")));
+
+    let (status, reason) = get(&router, "/api/logs?q=/a(b/").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(
+        reason.to_string().contains("not a regular expression"),
+        "{reason}"
+    );
+}
+
+#[tokio::test]
+async fn a_programs_fields_stand_beside_its_message() {
+    let router = simulated();
+    let page = json(&router, "/api/logs?unit=heimdall.service&limit=1").await;
+    let line = &lines(&page)[0];
+    assert_eq!(line["text"], "request finished");
+    assert_eq!(line["fields"][0], serde_json::json!(["http.method", "GET"]));
+    let raw = json(&router, "/api/logs?unit=heimdall.service&limit=1&raw=1").await;
+    let written = &lines(&raw)[0];
+    assert!(
+        written["text"]
+            .as_str()
+            .unwrap()
+            .starts_with(r#"{"timestamp":"#)
+    );
+    assert_eq!(written["id"], line["id"]);
+    assert!(written.get("fields").is_none());
+}
+
+#[tokio::test]
+async fn a_stack_trace_carries_on_its_error_in_order() {
+    let router = simulated();
+    let page = json(
+        &router,
+        "/api/logs?service=oracle-1/lavalink&level=error&limit=6",
+    )
+    .await;
+    let trace: Vec<(&str, bool)> = lines(&page)
+        .iter()
+        .rev()
+        .map(|line| (line["text"].as_str().unwrap(), line["more"] == true))
+        .collect();
+    assert!(trace[0].0.starts_with("java.lang.OutOfMemoryError") && !trace[0].1);
+    assert!(trace[1].0.contains("Arrays.copyOf") && trace[5].0.contains("12 more"));
+    assert!(trace[1..].iter().all(|(_, more)| *more));
+}
+
+#[tokio::test]
+async fn a_page_keeps_to_its_time_and_says_how_far_it_looked() {
+    let router = simulated();
+    let (from, to) = (START - 30 * MINUTE, START - 20 * MINUTE);
+    let page = json(
+        &router,
+        &format!("/api/logs?from={from}&to={to}&limit=1000"),
+    )
+    .await;
+    assert!(!lines(&page).is_empty());
+    for line in lines(&page) {
+        assert!((from..to).contains(&line["at"].as_i64().unwrap()));
+    }
+    assert_eq!(page["searched_to"], from);
+    assert!(page.get("before").is_none());
+}
+
+#[tokio::test]
+async fn a_line_is_shown_among_its_units_own() {
+    let router = simulated();
+    let unit = "machine=oracle-1&unit=heimdall.service";
+    let page = json(&router, &format!("/api/logs?{unit}&limit=9")).await;
+    let id = lines(&page)[4]["id"].as_str().unwrap();
+    let context = json(&router, &format!("/api/logs/around?id={id}&{unit}&n=3")).await;
+    assert_eq!(context["line"], lines(&page)[4]);
+    assert_eq!(context["newer"].as_array().unwrap()[..], lines(&page)[1..4]);
+    assert_eq!(context["older"].as_array().unwrap()[..], lines(&page)[5..8]);
+    let elsewhere = format!("/api/logs/around?id={id}&machine=lab&unit=heimdall.service");
+    assert_eq!(get(&router, &elsewhere).await.0, StatusCode::NOT_FOUND);
+    let nonsense = format!("/api/logs/around?id=x&{unit}");
+    assert_eq!(get(&router, &nonsense).await.0, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn a_volume_counts_the_lines_a_page_shows() {
+    let router = simulated();
+    let (from, to) = (START - 60 * MINUTE, START);
+    let span = format!("from={from}&to={to}");
+    let total = |counts: &Value| -> u64 {
+        counts
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| n.as_u64().unwrap())
+            .sum()
+    };
+    for filters in ["", "&machine=oracle-1", "&q=lavalink", "&level=warn"] {
+        let volume = json(&router, &format!("/api/logs/volume?{span}{filters}")).await;
+        let page = json(&router, &format!("/api/logs?{span}{filters}&limit=1000")).await;
+        let shown = |level: &str| {
+            lines(&page)
+                .iter()
+                .filter(|line| line["level"] == level)
+                .count() as u64
+        };
+        assert_eq!(volume["from"], from);
+        assert_eq!(total(&volume["error"]), shown("error"), "{filters}");
+        assert_eq!(total(&volume["warn"]), shown("warn"), "{filters}");
+        assert_eq!(
+            total(&volume["other"]),
+            shown("info") + shown("debug"),
+            "{filters}"
+        );
+        assert!((60..=120).contains(&volume["other"].as_array().unwrap().len()));
+    }
+    for refused in [
+        "/api/logs/volume".to_owned(),
+        format!("/api/logs/volume?from={to}&to={from}"),
+        format!("/api/logs/volume?from=0&to={to}"),
+    ] {
+        assert_eq!(
+            get(&router, &refused).await.0,
+            StatusCode::BAD_REQUEST,
+            "{refused}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn every_unit_that_writes_is_a_source() {
+    let router = simulated();
+    let sources = json(&router, "/api/logs/sources").await;
+    let sources = sources.as_array().unwrap();
+    let order: Vec<(&str, std::cmp::Reverse<u64>)> = sources
+        .iter()
+        .map(|source| {
+            let lines = source["lines"].as_u64().unwrap();
+            (
+                source["machine"].as_str().unwrap(),
+                std::cmp::Reverse(lines),
+            )
+        })
+        .collect();
+    assert!(order.is_sorted(), "by machine, then by lines");
+    let lavalink = sources
+        .iter()
+        .find(|source| source["unit"] == "lavalink.service")
+        .unwrap();
+    assert_eq!(lavalink["service"], "lavalink");
+    assert!(lavalink["errors"].as_u64().unwrap() >= 5);
+}
+
+#[tokio::test]
+async fn a_tail_starts_after_the_line_a_page_showed_first() {
+    let router = simulated();
+    let page = json(&router, "/api/logs?limit=30").await;
+    let after = lines(&page)[0]["id"].as_str().unwrap().to_owned();
+    // lines arrive between the page and the tail, and after it
+    seek(&router, 300.0).await;
+    let mut tail = Events::open(&router, &format!("/api/logs/tail?after={after}")).await;
+    let missed = tail.next().await.data;
+    seek(&router, 600.0).await;
+    let arrived = tail.next().await.data;
+
+    let joined: Vec<&Value> = lines(&page)
+        .iter()
+        .rev()
+        .chain(lines(&missed))
+        .chain(lines(&arrived))
+        .map(|line| &line["id"])
+        .collect();
+    let whole = json(&router, "/api/logs?limit=1000").await;
+    let mut expected: Vec<&Value> = lines(&whole).iter().map(|line| &line["id"]).collect();
+    expected.truncate(joined.len());
+    expected.reverse();
+    assert_eq!(joined, expected);
 }
 
 #[tokio::test]

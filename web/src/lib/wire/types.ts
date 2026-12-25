@@ -358,25 +358,63 @@ export type Line = {
 
 /** `GET /api/logs` */
 export type LogPage = {
-  /** newest first */
+  /** newest first; lines of one moment from one unit keep the order they were written in */
   lines: Array<LogLine>;
-  /** passed back as `before`, the next page's older lines; unset at the end */
-  before: string | null;
+  /** passed back as `before`, the next page's older lines; absent when nothing older is left */
+  before?: string;
+  /** how far back this page looked. a search over a long time stops after about 1.5 seconds with what it has, and `before` carries on from there */
+  searched_to: Ms;
 };
 
 export type LogLine = {
+  /** unique, and the same line has the same id in every answer */
+  id: string;
   at: Ms;
   machine: Hostname;
-  /** the unit that wrote it, or the launchd label or log file on darwin */
+  /** the unit that wrote it, or the log file on darwin */
   unit: string;
   level: Level;
+  /** the message alone, without the time and level the program wrote before it; the line as it was written where `raw` asks for that */
   text: string;
+  /** what the program logged beside the message, by name, in its order; absent when there is nothing */
+  fields?: Array<[string, string]>;
+  /** true when it carries on the line its unit wrote before it: a stack trace, a wrapped message; absent otherwise */
+  more?: boolean;
 };
 
+/** the most severe first */
 export type Level = "error" | "warn" | "info" | "debug";
 
 /** one message of `GET /api/logs/tail` */
 export type LogEvent = { kind: "lines"; lines: Array<LogLine> } | { kind: "expired" };
+
+/** `GET /api/logs/around`: a line and those its unit wrote around it, each list newest first */
+export type LogContext = {
+  newer: Array<LogLine>;
+  line: LogLine;
+  older: Array<LogLine>;
+};
+
+/** `GET /api/logs/volume`: how many lines each step holds, by level, the first step beginning at `from` */
+export type LogVolume = {
+  from: Ms;
+  step_ms: number;
+  error: Array<number>;
+  warn: Array<number>;
+  /** info and debug */
+  other: Array<number>;
+};
+
+/** one of `GET /api/logs/sources`: a unit that wrote within the last 24 hours. they come by machine, then the one with the most lines first */
+export type LogSource = {
+  machine: Hostname;
+  /** as a line's `unit` */
+  unit: string;
+  /** the registry service whose unit it is */
+  service: ServiceName | null;
+  lines: number;
+  errors: number;
+};
 
 /** what `POST /fixture/seek` answers: where the simulated fleet's clock is */
 export type FixtureClock = {

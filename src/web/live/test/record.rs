@@ -126,10 +126,14 @@ async fn record() {
         write(&format!("loki/{name}.json"), &body);
     }
     // a tail from a day back, which sends that day's lines first
-    let (mut socket, _) = tokio_tungstenite::connect_async(live.loki.tail_url(
-        r#"{machine="lab", unit="loki.service"}"#,
-        (now - day) * 1_000_000,
-    ))
+    let (mut socket, _) = tokio_tungstenite::connect_async(
+        live.loki
+            .tail_request(
+                r#"{machine="lab", unit="loki.service"}"#,
+                (now - day) * 1_000_000,
+            )
+            .unwrap(),
+    )
     .await
     .unwrap();
     let message = loop {
