@@ -32,7 +32,7 @@ const HISTORY: i64 = 30 * DAY;
 /// how long a page looks for lines before it answers with what it has
 const PATIENCE: Duration = Duration::from_millis(1_500);
 /// the longest time asked for at once
-pub const WIDEST: i64 = 7 * DAY;
+const WIDEST: i64 = 7 * DAY;
 /// a time this short that Loki cannot answer for is not worth splitting
 const NARROWEST: i64 = 60_000 * MS;
 /// how old the list of sources gets

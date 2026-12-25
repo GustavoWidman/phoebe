@@ -75,7 +75,7 @@ fn a_trend_is_each_answer_on_the_grid() {
 
 /// asks a tape for a grid, and tells which steps it had to be told
 fn ask(tape: &mut Tape<Trends>, on: &Grid) -> Vec<(i64, i64)> {
-    let parts = tape.missing(on);
+    let parts = tape.missing(on, usize::MAX);
     for part in &parts {
         tape.learn(build(part));
     }
@@ -109,8 +109,8 @@ fn a_tape_forgets_what_the_window_left_behind() {
     for first in (0..=600).step_by(100) {
         ask(&mut tape, &grid(first, first + 239));
     }
-    assert_eq!(tape.missing(&grid(600, 839)), []);
-    assert_eq!(tape.missing(&grid(0, 239)).len(), 1);
+    assert_eq!(tape.missing(&grid(600, 839), 50), []);
+    assert_eq!(tape.missing(&grid(0, 239), 240).len(), 1);
 }
 
 #[test]
@@ -118,9 +118,30 @@ fn a_tape_forgets_what_can_still_change() {
     let mut tape = Tape::default();
     ask(&mut tape, &grid(100, 200));
     tape.forget(200 * STEP + 1);
-    assert_eq!(tape.missing(&grid(100, 200)), []);
+    assert_eq!(tape.missing(&grid(100, 200), 50), []);
     tape.forget(199 * STEP);
     assert_eq!(ask(&mut tape, &grid(100, 201)), [(199, 201)]);
     tape.forget(50 * STEP);
     assert_eq!(ask(&mut tape, &grid(100, 201)), [(100, 201)]);
+}
+
+#[test]
+fn a_long_stretch_is_told_in_parts_that_each_join_on() {
+    let mut tape = Tape::<Trends>::default();
+    let steps = |parts: Vec<Grid>| -> Vec<(i64, i64)> {
+        let steps = parts.iter().map(|on| (on.from / STEP, on.to() / STEP));
+        steps.collect()
+    };
+    let parts = tape.missing(&grid(100, 124), 10);
+    assert_eq!(steps(parts), [(100, 109), (110, 119), (120, 124)]);
+    ask(&mut tape, &grid(100, 119));
+    let parts = tape.missing(&grid(85, 131), 10);
+    assert_eq!(
+        steps(parts.clone()),
+        [(90, 99), (85, 89), (120, 129), (130, 131)]
+    );
+    for part in &parts {
+        tape.learn(build(part));
+    }
+    assert_eq!(tape.on(&grid(85, 131)), build(&grid(85, 131)));
 }
