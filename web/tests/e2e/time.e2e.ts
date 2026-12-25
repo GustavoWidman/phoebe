@@ -19,8 +19,9 @@ test('a moment on the timeline takes the whole app there, and now brings it back
 	await expect(slider(page)).toHaveAttribute('aria-valuetext', 'now');
 	const dial = page.locator('[data-machine="lab"]').getByRole('img', { name: /^CPU/ });
 	const now = await dial.getAttribute('aria-label');
-	await press(page, 0.3);
-	await expect(h1(page)).toHaveText('Everything was up');
+	// the disk was almost full then, and a certificate about to expire
+	await press(page, 0.86);
+	await expect(h1(page)).toHaveText('2 things were wrong');
 	await expect(slider(page)).not.toHaveAttribute('aria-valuetext', 'now');
 	await expect(dial).not.toHaveAttribute('aria-label', now!);
 	await expect(page).toHaveURL(/[?&]at=\d+/);

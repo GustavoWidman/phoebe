@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import type { Machine, MachineTrend, Service, ServiceTrend } from '#lib/wire/model.ts';
+import type { Alert, Machine, MachineTrend, Service, ServiceTrend } from '#lib/wire/model.ts';
 import { fleetStood, machineStood, serviceStood } from './stood.ts';
 
 const grid = { from: 0, step_ms: 10 };
@@ -41,10 +41,30 @@ test('the fleet stands by the worst in it, named while there are few', () => {
 	expect(fleetStood([m('lab')], [s('nfs', 'bad'), s('mail', 'bad')]).title).toBe(
 		'nfs and mail did not answer'
 	);
-	expect(fleetStood([m('lab', 'down'), m('altar')], [s('nfs', 'bad')])).toEqual({
+	expect(fleetStood([m('lab', 'down'), m('altar')], [s('nfs', 'bad')])).toMatchObject({
 		health: 'bad',
 		title: 'lab did not answer'
 	});
 	const many = ['a', 'b', 'c'].map((n) => s(n, 'warn'));
 	expect(fleetStood([], many).title).toBe('3 services missed checks');
+});
+
+test('what fired then counts, once with the service it is about', () => {
+	const fired = (rule: string, machine: string, service: string | null = null) =>
+		({
+			rule,
+			machine,
+			service: service && { machine, name: service },
+			severity: 'page',
+			labels: {}
+		}) as unknown as Alert;
+	const s = (name: string, health: 'ok' | 'bad') => ({ name, machine: 'lab', health });
+	const one = fleetStood([], [s('nfs', 'bad'), s('mail', 'ok')], [fired('Odd', 'lab', 'nfs')]);
+	expect(one).toEqual({ health: 'bad', title: 'Odd', where: 'lab' });
+	expect(fleetStood([], [s('mail', 'bad')], [fired('Odd', 'lab', 'nfs')]).title).toBe(
+		'2 things were wrong'
+	);
+	// a service checked in two places fires twice
+	const twice = [fired('Odd', 'lab', 'nfs'), fired('Odd', 'lab', 'nfs')];
+	expect(fleetStood([], [], twice).title).toBe('Odd');
 });

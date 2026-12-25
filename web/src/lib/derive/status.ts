@@ -174,9 +174,13 @@ export function problems(fleet: {
 }): Problem[] {
 	const out: Problem[] = [];
 	const firing = fleet.alerts.filter(isFiring);
+	const said = new Set<string>();
 	for (const alert of firing) {
 		const title = alertTitle(alert);
 		const where = alert.machine && !title.includes(alert.machine) ? alert.machine : null;
+		// a service checked in two places fires twice, and says the same both times
+		if (said.has(`${title} ${where}`)) continue;
+		said.add(`${title} ${where}`);
 		out.push({
 			key: alert.id,
 			health: gravity(alert),

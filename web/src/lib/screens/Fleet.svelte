@@ -7,7 +7,7 @@
 	import { count, dur, hm, sameDay, when } from '#lib/derive/format.ts';
 	import { LANES, type LaneName } from '#lib/derive/measures.ts';
 	import type { Moment } from '#lib/derive/moments.ts';
-	import { byPresence, problems, type Health } from '#lib/derive/status.ts';
+	import { byPresence, endOf, problems, type Health } from '#lib/derive/status.ts';
 	import { fleetStood } from '#lib/derive/stood.ts';
 	import { watch } from '#lib/derive/watch.ts';
 	import DialCell from '#lib/fleet/DialCell.svelte';
@@ -57,14 +57,15 @@
 
 	const verdict = $derived.by((): { health: Health; title: string; say: string } => {
 		const all = `${count(there.length, 'machine')} and ${count(fleet.services.length, 'service')}`;
-		if (time.past !== null)
-			return {
-				...fleetStood(
-					fleet.machines.map((m) => ({ name: m.name, kind: seen.machine(m).kind })),
-					fleet.services.map((s) => ({ ...s, health: seen.service(s).health }))
-				),
-				say: all
-			};
+		const at = time.past;
+		if (at !== null) {
+			const { health, title, where } = fleetStood(
+				fleet.machines.map((m) => ({ name: m.name, kind: seen.machine(m).kind })),
+				fleet.services.map((s) => ({ ...s, health: seen.service(s).health })),
+				history.alerts.filter((a) => a.starts_at <= at && endOf(a, clock.now) > at)
+			);
+			return { health, title, say: where ? `on ${where}` : all };
+		}
 		const [first] = wrong;
 		if (!first) return { health: 'ok', title: 'Everything is up', say: all };
 		if (wrong.length > 1)
