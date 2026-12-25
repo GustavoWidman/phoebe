@@ -25,14 +25,14 @@ mod test;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     sync::{Arc, Mutex},
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 
 use futures_util::{
     Stream, StreamExt,
     future::{join_all, try_join_all},
 };
-use log::warn;
+use log::{debug, warn};
 use tokio::sync::watch;
 
 use self::{
@@ -202,6 +202,7 @@ impl Live {
     }
 
     async fn tick(&self) {
+        let started = Instant::now();
         let now = now();
         let asked = Named::TICK.map(|series| async move {
             let promql = series.promql(&self.registry, "", 60);
@@ -226,16 +227,17 @@ impl Live {
         known.answers.expire(now);
         self.feed
             .publish(known.snapshot(&self.registry, now, alerts));
+        debug!("the tick took {:?}", started.elapsed());
     }
 
-    /// asks since when each state holds, one series at a time so that the
-    /// ticks never wait for it: at the start, and whenever a tick meets a
+    /// asks [Named::HISTORY], one series at a time so that the ticks never
+    /// wait for it: at the start, and whenever a tick meets a
     /// state it cannot tell the start of
     async fn look_back(self: Arc<Self>) {
         loop {
             let mut answered = true;
             for series in Named::HISTORY {
-                let promql = series.promql(&self.registry, "", 60);
+                let promql = series.promql(&self.registry, "", Named::EVER);
                 let asked = now();
                 match self.patient.query(&promql).await {
                     Ok(samples) => {
@@ -317,7 +319,7 @@ impl Live {
                 match (alerts, fired) {
                     (Ok(alerts), Ok(fired)) => Some((node, Seen::new(&alerts, &fired))),
                     (Err(error), _) | (_, Err(error)) => {
-                        log::debug!("{node} did not say what it sees: {error:#}");
+                        debug!("{node} did not say what it sees: {error:#}");
                         None
                     }
                 }
@@ -477,7 +479,7 @@ impl Live {
                 match prometheus.range(&history, from, to, step / 1_000).await {
                     Ok(ranges) => alerts::timeline(node, &ranges, since, to, step),
                     Err(error) => {
-                        log::debug!("{node} is left out of the timeline: {error:#}");
+                        debug!("{node} is left out of the timeline: {error:#}");
                         Vec::new()
                     }
                 }
