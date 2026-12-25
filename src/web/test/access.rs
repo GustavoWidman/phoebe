@@ -197,3 +197,37 @@ async fn the_simulated_fleet_is_open_to_anyone() {
         StatusCode::UNAUTHORIZED
     );
 }
+
+/// a page of another site can point its own name at this machine, but its
+/// browser still says that name
+#[tokio::test]
+async fn a_loopback_site_answers_only_what_names_this_machine() {
+    let router = site::router(
+        Source::Fixture(Fixture::new(0.0)),
+        Settings {
+            web_dir: None,
+            access: Access::Loopback,
+            push: None,
+        },
+    );
+    let asked = async |host: &str| {
+        let mut request = Request::get("/api/alerts").body(Body::empty()).unwrap();
+        request.headers_mut().insert("host", host.parse().unwrap());
+        router.clone().oneshot(request).await.unwrap().status()
+    };
+    for host in [
+        "127.0.0.1:7982",
+        "localhost:5173",
+        "localhost",
+        "[::1]:7982",
+    ] {
+        assert_eq!(asked(host).await, StatusCode::OK, "{host}");
+    }
+    for host in [
+        "example.com:7982",
+        "127.0.0.1.example.com",
+        "100.64.0.1:7982",
+    ] {
+        assert_eq!(asked(host).await, StatusCode::FORBIDDEN, "{host}");
+    }
+}
