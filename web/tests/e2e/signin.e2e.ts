@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from './fleet.ts';
+import { watch } from './watch.ts';
 
 // a fleet that asks its readers to sign in, as a node does; the fixture signs in whoever asks
 // on its own address, which stands in for the node's tailnet listener
@@ -61,6 +62,13 @@ test('a device without a session signs itself in on the tailnet, then opens the 
 	await page.getByRole('link', { name: 'Open the fleet' }).click();
 	await expect(page).toHaveURL(/\/$/);
 	await expect(page.getByRole('heading', { level: 1 })).toHaveText('3 things are wrong');
+});
+
+test('a device on its way to sign in sees nothing of the app first', async ({ page, fleet: _ }) => {
+	const seen = await watch(page, Date.now());
+	await page.goto('/');
+	await expect(title(page)).toHaveText('Signed in');
+	for (const state of await seen.states()) expect(state).toMatch(/^\/signin /);
 });
 
 test('signing in returns to the alert a notification opened', async ({ page, fleet: _ }) => {

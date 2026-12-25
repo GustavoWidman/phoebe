@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount, type Component } from 'svelte';
+	import { account } from '#lib/auth/account.svelte.ts';
 	import { fleet } from '#lib/data/fleet.svelte.ts';
 	import { history } from '#lib/data/history.svelte.ts';
 	import { servicePath } from '#lib/data/http.ts';
@@ -51,6 +52,8 @@
 		return () => (stop(), clearTimeout(soon));
 	});
 
+	/** a device that knows no fleet and has no session is likely on its way to sign in */
+	const opened = $derived(fleet.known || account.live || fleet.freshness === 'lost');
 	const name = $derived.by(() => {
 		switch (route.screen) {
 			case 'machine':
@@ -76,7 +79,7 @@
 
 {#if route.screen === 'signin'}
 	{#await import('#lib/auth/SignIn.svelte') then m}<m.default />{/await}
-{:else}
+{:else if opened}
 	<Frame>
 		{#if !fleet.known}
 			<!-- nothing to show yet, and nothing to say until it takes long enough to wonder -->
