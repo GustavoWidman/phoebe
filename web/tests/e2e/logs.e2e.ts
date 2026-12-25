@@ -95,6 +95,23 @@ test('the log narrows to machines, units and levels', async ({ page, fleet: _ },
 	await expect(log(page).locator('[data-id]:not([data-level=error])')).toHaveCount(0);
 });
 
+test('no count stands beside a machine that the total of the window belies', async ({
+	page,
+	fleet: _
+}, info) => {
+	const sources = page.waitForResponse(/\/api\/logs\/sources/);
+	await page.goto('/logs?range=1h&machine=lab');
+	await (await sources).finished();
+	await expect(page.getByText(/^\d+ lines$/)).toBeVisible();
+	if (info.project.name === 'phone') await page.getByRole('button', { name: 'lab' }).click();
+	const lab = page
+		.getByRole('listitem')
+		.filter({ has: page.getByRole('checkbox', { name: 'lab' }) });
+	await expect(lab).toBeVisible();
+	await page.waitForTimeout(300);
+	expect((await lab.textContent())!.replace(/\s+/g, ' ').trim()).toBe('lab Hide');
+});
+
 test('the log follows what is written, and holds still while one reads', async ({
 	page,
 	fleet
