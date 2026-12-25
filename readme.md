@@ -330,19 +330,31 @@ path, which is what a fleet declaring it on every machine needs. `nix build
 
 ### where the answers come from
 
-every 15 seconds a task asks the node's prometheus for every series of the
-snapshot at once, the alertmanager for what the cluster fires, and every
-node's prometheus, over the tailnet with two seconds to answer, which of
-those alerts it fires itself. it builds one snapshot of the fleet from that
-and sends it to every open stream, unless nothing but the clock changed. a
-node that doesn't answer in time is left out of who sees an alert, not
-counted as not seeing it.
+every 15 seconds a task asks the node's prometheus for what moves at every
+scrape, the alertmanager for what the cluster fires, and every node's
+prometheus, over the tailnet with two seconds to answer, which of those
+alerts it fires itself. every open stream gets the numbers as one small
+`pulse`, and a `change` with only the machines and services that differ from
+the tick before, if any do. a browser gets the whole `fleet` when it
+connects, and again if it falls too far behind to be sent every change.
+
+an answer that doesn't come leaves the last one standing for a minute. after
+that its numbers are gone rather than zero, and a machine keeps the state it
+was last seen in.
+
+since when a state holds takes prometheus a walk over everything it keeps, so
+that's asked in the background, one query at a time: at the start, and again
+when a tick meets a state it can't tell the start of. a change the ticks see
+begins when they see it. until it's known a since is absent, and once it's
+known it stays put for as long as the state does.
 
 - **machines** are up while their node exporter answers. one that doesn't is
-  down if it's `alwaysOn`, and resting if it isn't. since when comes from the
-  last minute it did the other thing within a week. vitals are the last
-  scrape, hardware is the last scrape within a week, so a resting desktop
+  down if it's `alwaysOn`, and resting if it isn't. vitals and hardware are
+  the last scrape, however long ago for the hardware, so a resting desktop
   keeps its specs.
+- **volumes** are the filesystems that are really there: no memory, network,
+  boot or recovery ones and no disk images. those that share a disk's space
+  are one entry, which on a mac makes every apfs volume of a container `/`.
 - **units** come from the systemd collector on nixos and the launchd
   reporter on darwin, read as the same states. a failed unit fails from when
   its `UnitFailed` went pending.
@@ -360,25 +372,36 @@ every PromQL phoebe sends lives in one table, `src/web/live/promql.rs`:
 
 | series | PromQL, roughly |
 | --- | --- |
-| up, last up, last down | `up{job="node"}`, and `max_over_time(timestamp(up == 1 or 0)[7d:1m])` |
-| boot, arch, cores, memory, disk size | `node_boot_time_seconds`, `node_uname_info`, `node_cpu_seconds_total`, `node_memory_*`, `node_filesystem_size_bytes{mountpoint="/"}`, the last within a week |
-| cpu | the working modes' rate over every mode's, by machine |
+| up | `up{job="node"}` |
+| last up, last down, and the same of probes and units | `max_over_time(timestamp(up == 1 or 0)[7d:1m])`, then `[90d:15m]` for what is older |
+| boot, arch, cores, memory, disk size | `node_boot_time_seconds`, `node_uname_info`, `node_cpu_seconds_total`, `node_memory_*`, `node_filesystem_size_bytes{mountpoint="/"}` |
+| cpu | one minus the idle modes' rate over every mode's, by machine |
 | mem | `MemAvailable` over `MemTotal` on linux, app, wired and compressed memory over the total on darwin |
+| swap | used over total, under each system's own names, unset without any |
 | disk, load | `/`'s free over its size, `node_load1` |
+| volumes | the same of every filesystem on a disk |
+| read, write | `node_disk_*_bytes_total` of the machine's own disks, no mappings, arrays or images |
+| temperature | the hottest sensor that reads between 0 and 125 °C |
 | rx, tx | `node_network_*_bytes_total` of the machine's own interfaces, no tunnels or bridges |
 | units | `node_systemd_unit_state` and `phoebe_launchd_job_failed`, `ALERTS_FOR_STATE{alertname="UnitFailed"}` |
 | stores | `up{job=~"prometheus\|loki\|alertmanager\|blackbox"}` |
 | probes | `probe_success`, `probe_duration_seconds`, `probe_ssl_earliest_cert_expiry` |
 | heartbeats | each heartbeat's gauge on its machine, labelled with its service |
-| latency | the slowest probe of a service from each node, in ms, unless one fails |
+| latency | the slowest probe of a service from each node, in ms, each probe's the median of the step, unless one failed for half of it |
+| trends | `avg_over_time` of `up`, of `probe_success` over every node and of each unit's active state |
 | alerts | `ALERTS`, `ALERTS{alertstate="firing"}` and its `max_over_time` |
 
 a service's series are the ones labelled with both its name and its
 machine, so two services of one name never read each other's probes,
 certificates or heartbeats.
 
-the other routes ask when a browser does. a chart is a range query of about
-240 points. a log page is loki's `query_range` over the labels the data
+the last day of everything, for sparklines and uptime bars, is kept in memory
+and built again every 5 minutes. the other routes ask when a browser does.
+charts are one range query per metric, of 240 points for each named range and
+about as many for any other. a point covers the whole step before it, and
+points fall on whole steps, so the last one is never a dip that isn't there
+and two browsers that ask within a step get the same answer, the second one
+from memory. a log page is loki's `query_range` over the labels the data
 plane sets (`machine`, `unit` and `level` from the journal, `machine` and
 `file` from a darwin log file), and the tail bridges loki's tail websocket.
 the journal files most programs' lines at info whatever they say, so a line
@@ -443,6 +466,18 @@ nix develop -c cargo run --release -- web --fixture --web-dir result-web
 cd web && bun install && bun run dev
 ```
 
+to work on the web app over the real fleet instead, on a node or anywhere
+that reaches one:
+
+```bash
+nix develop -c cargo run --release -- web --local 127.0.0.1:7980 --web-dir result-web
+```
+
+`--local` reads the stores of the node that `--fleet` (`/etc/phoebe/fleet.json`
+unless given) names as its `machine`, and serves them to anyone on this machine,
+with no session, sign-in, hook, push or tunnel. that's also why it refuses an
+address that isn't loopback, and a request that calls it by any other name.
+
 the simulated fleet is the real one, with the same six machines, its
 services and their probes. derp runs on both oracles, and so does norn, the
 dns sync job, whose heartbeats stay fresh. its clock starts at 15:42 on 2026-11-25 with
@@ -466,20 +501,22 @@ the routes, from either:
 | route | answers |
 | --- | --- |
 | `GET /api/hello` | the build, the schema version and the sign-in addresses |
-| `GET /api/stream` | server-sent events: the whole fleet on connect, then again at each scrape that changes it |
-| `GET /api/series?of=machine:<name>&metric=<m>&range=<r>` | `[t, value]` points of `cpu`, `mem`, `disk`, `load`, or `net` as `rx` and `tx`, over `1h`, `6h`, `24h` or `7d` |
-| `GET /api/series?of=service:<machine>/<name>&metric=latency&range=<r>[&node=<node>]` | `[t, min, median, max]` across the nodes, or one node's `[t, value]` |
+| `GET /api/stream` | server-sent events: the whole `fleet` on connect, then a `change` with what differs whenever something does, and a `pulse` of numbers at every scrape |
+| `GET /api/trends` | the last 24 hours of every machine and service in 48 buckets of half an hour |
+| `GET /api/charts?of=fleet&range=<r>` | `cpu`, `mem`, `disk`, `load` and `net`, a line per machine, over `1h`, `6h`, `24h`, `7d` or `30d`. `&from=<ms>&to=<ms>` in place of the range takes any 5 minutes to 90 days |
+| `GET /api/charts?of=machine:<name>&range=<r>` | every chart of a machine: those, `swap`, `io` and `temp`, without the ones it has nothing for |
+| `GET /api/charts?of=service:<machine>/<name>&range=<r>` | its `latency`, a line per node |
 | `GET /api/logs?machine=&unit=&service=<machine>/<name>&q=&before=&limit=` | lines, newest first, and the `before` of the next page |
 | `GET /api/logs/tail?machine=&unit=&service=<machine>/<name>&q=` | server-sent events: the lines that arrive |
 | `GET /api/alerts?range=<r>` | the alerts that fired within the range (24h unless given), newest first |
-| `GET /api/alerts/<id>` | an alert, each node's pending, firing and resolved, who pushed it, and the series that shows it |
+| `GET /api/alerts/<id>` | an alert, each node's pending, firing and resolved, who pushed it, and the chart that shows it |
 | `GET /api/push` | the key a device subscribes with, the hashes of the subscriptions pushes go to, and the `edit` command |
 | `GET /auth/ping` | 204, on the sign-in listener, so the app knows it's on the tailnet |
 | `POST /auth/session` | a session for the key the body names, on the sign-in listener |
 | `POST /hook` | alertmanager's notices, on the hook's own loopback listener; not served by the fixture |
 
-a latency series also carries the spans a probe failed, so a chart washes a
-timeout in red and a stretch with no data at all, before a node's prometheus
+a latency line also carries the spans a probe failed for a minute or more, so a
+chart washes a timeout in red and a stretch with no data at all, before a node's prometheus
 held the series or while a machine was down, in grey.
 
 ### the web app
@@ -487,7 +524,7 @@ held the series or while a machine was down, in grey.
 `web/` is a svelte 5 app built by vite, with bun as the package manager and
 `bun2nix` turning its lockfile into the `phoebe-web` package. it opens one
 `/api/stream` and keeps the latest snapshot in one store that every screen
-reads. series, log pages and alert details come from the other routes when a
+reads. charts, log pages and alert details come from the other routes when a
 screen asks. every answer is checked against the generated types where it
 arrives, so nothing past the parser second-guesses its data.
 
@@ -691,6 +728,8 @@ can't quietly fall behind the types.
         ├── query.rs      # what it asks, parsed at the edge
         ├── site.rs       # the routes, each behind a session but hello
         ├── source.rs     # where their answers come from
+        ├── feed.rs       # the stream: the whole fleet, then changes and pulses
+        ├── grid.rs       # the moments charts and trends have values at
         ├── session.rs    # the session's token and every request's proof
         ├── signin.rs     # signing in, on the tailnet listener
         ├── whois.rs      # who a tailnet peer is, and what the policy grants it
