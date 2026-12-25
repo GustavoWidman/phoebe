@@ -11,7 +11,7 @@ test('the app shell opens without the network', async ({ page, context, fleet: _
 	await page.reload();
 	// the fleet as it was last seen, under a clock that says nobody answers
 	await expect(page.locator('[data-machine="oracle-1"]')).toBeVisible();
-	await expect(page.getByRole('region', { name: 'Time' })).toContainText('No answer for', {
+	await expect(page.getByRole('region', { name: 'Time' })).toContainText('No answer', {
 		timeout: 20_000
 	});
 	await context.setOffline(false);

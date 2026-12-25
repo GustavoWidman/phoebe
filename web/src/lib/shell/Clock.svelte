@@ -2,7 +2,7 @@
 <script lang="ts">
 	import { clock } from '#lib/data/clock.svelte.ts';
 	import { fleet } from '#lib/data/fleet.svelte.ts';
-	import { day, dur, hms, sameDay } from '#lib/derive/format.ts';
+	import { day, dur, hms, MINUTE, sameDay } from '#lib/derive/format.ts';
 	import { time } from '#lib/time/time.svelte.ts';
 
 	let { small = false }: { small?: boolean } = $props();
@@ -15,13 +15,18 @@
 			const before = `${dur(clock.now - time.shown.at)} ago`;
 			return sameDay(time.shown.at, clock.now) ? before : `${day(time.shown.at)}, ${before}`;
 		}
-		if (lost) return `No answer for ${dur(clock.now - fleet.pulse.at)}`;
+		if (lost) {
+			const silent = clock.now - fleet.pulse.at;
+			return silent < MINUTE ? 'No answer' : `No answer for ${dur(silent)}`;
+		}
 		return fleet.freshness === 'live' ? 'Now' : '';
 	});
 </script>
 
-{#if small}
-	<time class="m small" class:past class:lost datetime={new Date(at).toISOString()}>{hms(at)}</time>
+{#if small && lost}
+	<span class="small lost" role="status">{say}</span>
+{:else if small}
+	<time class="m small" class:past datetime={new Date(at).toISOString()}>{hms(at)}</time>
 {:else}
 	<div class="clock" class:past class:lost>
 		<time class="m" datetime={new Date(at).toISOString()}>{hms(at)}</time>
