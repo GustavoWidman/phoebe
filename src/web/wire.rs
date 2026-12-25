@@ -716,7 +716,7 @@ pub struct LogLine {
     pub unit: String,
     pub level: Level,
     /// the message alone, without the time and level the program wrote
-    /// before it; the line as it was written where `raw` asks for that
+    /// before it
     pub text: String,
     /// what the program logged beside the message, by name, in its order;
     /// absent when there is nothing

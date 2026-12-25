@@ -358,7 +358,7 @@ export type LogLine = {
   /** the unit that wrote it, or the log file on darwin */
   unit: string;
   level: Level;
-  /** the message alone, without the time and level the program wrote before it; the line as it was written where `raw` asks for that */
+  /** the message alone, without the time and level the program wrote before it */
   text: string;
   /** what the program logged beside the message, by name, in its order; absent when there is nothing */
   fields?: Array<[string, string]>;
