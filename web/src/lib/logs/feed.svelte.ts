@@ -180,14 +180,14 @@ export class Feed {
 		this.after = 'asking';
 		try {
 			const page = await get(
-				laterUrl(this.answers, this.lines[0].at, this.page),
+				laterUrl(this.answers, this.lines[0]?.at ?? this.answers.until, this.page),
 				parseLogPage,
 				abort.signal
 			);
 			if (abort.signal.aborted) return;
 			const got = this.#unseen(page.lines);
 			this.lines = [...got, ...this.lines];
-			this.after = got.length ? 'more' : 'none';
+			this.after = got.length && page.lines.length >= this.page ? 'more' : 'none';
 		} catch {
 			if (!abort.signal.aborted) this.after = 'more';
 		}

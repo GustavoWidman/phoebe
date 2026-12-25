@@ -143,6 +143,23 @@ test('at a moment in the past the log reads around it', async ({ page, fleet: _ 
 	expect(await scroll(page, 0)).toBe(was);
 });
 
+test('a search with no line before the moment still shows the ones after it', async ({
+	page,
+	fleet
+}, info) => {
+	const at = Math.round(fleet.now / 1000) - 4 * 3600;
+	await page.goto(`/logs?q=OutOfMemoryError&at=${at}`);
+	const after = log(page).getByRole('button', { name: 'Show what came after' });
+	if (info.project.name === 'phone') {
+		await expect(page.getByText('No line matches before 11:42:00')).toBeVisible();
+		await after.click();
+	}
+	await expect(lines(page).first()).toContainText('OutOfMemoryError');
+	await expect(page.getByText('No line matches')).toHaveCount(0);
+	// and there are no more to offer
+	await expect(after).toHaveCount(0);
+});
+
 test('the lines of a long scroll neither overlap nor leave gaps', async ({ page, fleet: _ }) => {
 	await page.goto('/logs');
 	await expect(lines(page).first()).toBeVisible();
