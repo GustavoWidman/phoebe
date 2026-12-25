@@ -9,6 +9,13 @@ const BLOCKS = 48;
 const sizeOf = (values: Values) => Math.max(1, Math.round(values.length / BLOCKS));
 
 /**
+ * How many steps apart losses still add up: half an hour, or a block where that is longer, so that
+ * an hour's window and a day's tell the same story.
+ */
+export const reach = ({ step_ms }: Grid, values: Values) =>
+	Math.min(values.length, Math.max(sizeOf(values), Math.round((30 * 60_000) / step_ms)));
+
+/**
  * How much of a stretch of `length` ms has to fail to count: a minute of it, since one probe
  * lost on a busy path says nothing about the service behind it. Over a long one such losses add
  * up too, so there it takes 3%.
@@ -17,21 +24,28 @@ const enough = (length: number) => Math.min(length / 2, Math.max(60_000, length 
 
 /**
  * Whether each step of `values`, the share of its checks that passed, failed some that count:
- * they add up to enough by themselves, or with those around them no further apart than a block.
+ * they add up to enough by themselves, or with those around them within reach.
  */
-export function missed({ step_ms }: Grid, values: Values): boolean[] {
-	const size = sizeOf(values);
+export function missed(grid: Grid, values: Values): boolean[] {
+	const size = reach(grid, values);
 	// shares are rounded, and so is what they add up to
-	const most = (enough(size * step_ms) / step_ms) * 0.999;
+	const most = (enough(size * grid.step_ms) / grid.step_ms) * 0.999;
 	const failed = values.map((v) => 1 - (v ?? 1));
 	let out = values.map(() => false);
+	if (failed.every((v) => v === 0)) return out;
 	// the shortest stretch first, so that a stray loss does not count as part of a failure nearby
 	for (let length = 1; length <= size; length++) {
 		const next = [...out];
-		for (let a = 0; a + length <= values.length; a++) {
-			let sum = 0;
-			for (let i = a; i < a + length; i++) sum += out[i] ? -Infinity : failed[i];
-			if (sum > most) for (let i = a; i < a + length; i++) next[i] = failed[i] > 0;
+		let sum = 0;
+		let counted = 0;
+		for (let end = 0; end < values.length; end++) {
+			sum += failed[end];
+			counted += Number(out[end]);
+			const a = end - length + 1;
+			if (a < 0) continue;
+			if (!counted && sum > most) for (let i = a; i <= end; i++) next[i] = failed[i] > 0;
+			sum -= failed[a];
+			counted -= Number(out[a]);
 		}
 		out = next;
 	}
