@@ -50,7 +50,11 @@
 		const next = read(router.query);
 		return same(next, last) ? last : (last = next);
 	});
-	const asked = $derived(history.at === null ? filter : { ...filter, until: history.at });
+	/** on the way from now to a moment that does not hold still yet, whose lines are none of now's */
+	const leaving = $derived(time.past !== null && history.at === null);
+	const asked = $derived(
+		leaving ? null : history.at === null ? filter : { ...filter, until: history.at }
+	);
 	const folds = pref('fold', ['yes', 'no'], 'yes');
 	let paused = $state(false);
 

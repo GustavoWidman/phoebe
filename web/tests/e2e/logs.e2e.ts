@@ -216,6 +216,14 @@ test('a search with no line before the moment still shows the ones after it', as
 	await expect(after).toHaveCount(0);
 });
 
+test('a link to a moment asks for no lines but its own', async ({ page, fleet }) => {
+	const asked: string[] = [];
+	page.on('request', (r) => r.url().includes('/api/logs?') && asked.push(r.url()));
+	await page.goto(`/logs?at=${Math.round(fleet.now / 1000) - 4 * 3600}`);
+	await expect(lines(page).first()).toBeVisible();
+	expect(asked.filter((url) => !/[?&](to|from)=/.test(url))).toEqual([]);
+});
+
 test('the lines of a long scroll neither overlap nor leave gaps', async ({ page, fleet: _ }) => {
 	await page.goto('/logs');
 	await expect(lines(page).first()).toBeVisible();
