@@ -6,7 +6,7 @@ use serde_json::Value;
 use crate::web::{
     feed::{Feed, Frame},
     fixture::Fixture,
-    wire::{HeartbeatState, Ms, Snapshot},
+    wire::{Ms, Snapshot},
 };
 
 fn fleet() -> Snapshot {
@@ -15,12 +15,6 @@ fn fleet() -> Snapshot {
 
 fn data(frame: &Frame) -> Value {
     serde_json::from_str(&frame.data).unwrap()
-}
-
-/// the heartbeat of the first service that has one
-fn beat(snapshot: &mut Snapshot) -> &mut crate::web::wire::Heartbeat {
-    let mut beats = snapshot.services.iter_mut().map(|s| &mut s.heartbeat);
-    beats.find_map(Option::as_mut).unwrap()
 }
 
 #[tokio::test]
@@ -56,19 +50,27 @@ async fn a_browser_gets_the_fleet_then_only_what_differs() {
 }
 
 #[tokio::test]
-async fn a_heartbeat_is_news_only_when_its_state_changes() {
+async fn a_page_left_open_hears_each_heartbeat() {
     let feed = Feed::new(fleet());
     let mut events = Box::pin(feed.events());
     events.next().await.unwrap();
 
     let mut next = fleet();
-    beat(&mut next).healthy_at = Some(Ms(1));
-    feed.publish(next.clone());
-    assert_eq!(events.next().await.unwrap().kind, "pulse");
-
-    beat(&mut next).state = HeartbeatState::Late;
+    let (name, beat) = next
+        .services
+        .iter_mut()
+        .find_map(|service| Some((service.name.0.clone(), service.heartbeat.as_mut()?)))
+        .unwrap();
+    beat.healthy_at = Some(Ms(1_795_632_120_000));
     feed.publish(next);
-    assert_eq!(events.next().await.unwrap().kind, "change");
+    let change = data(&events.next().await.unwrap());
+    let services = change["services"].as_array().unwrap();
+    assert_eq!(services.len(), 1);
+    assert_eq!(services[0]["name"], name);
+    assert_eq!(
+        services[0]["heartbeat"]["healthy_at"],
+        1_795_632_120_000_i64
+    );
 }
 
 #[tokio::test]

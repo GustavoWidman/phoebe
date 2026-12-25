@@ -222,7 +222,7 @@ export type Heartbeat = {
   /** how far behind the gauge may fall before ServiceStale fires */
   within_ms: number;
   state: HeartbeatState;
-  /** the last moment the service knew itself healthy; unset while the gauge is missing. it moves all the time, so no change is sent for it alone: it is as of the last event that carried the service */
+  /** the last moment the service knew itself healthy; unset while the gauge is missing */
   healthy_at: Ms | null;
 };
 
