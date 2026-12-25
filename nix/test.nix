@@ -386,8 +386,11 @@ in
         assert (push["ttl"], push["urgency"]) == ("86400", "high"), push
         assert push["topic"], push
         notification = push["message"]["notification"]
-        assert notification["navigate"] == f"https://phoebe.test/alerts/{alert['id']}", notification
-        assert notification["tag"] == alert["id"], notification
+        # it names the alert without the time it fired, so that the notice of
+        # its end takes this one's place on the device
+        name = alert["id"].split("-")[0]
+        assert notification["navigate"] == f"https://phoebe.test/alerts/{name}", notification
+        assert notification["tag"] == name, notification
         assert notification["title"] == "demo failed on agent", notification
 
     with subtest("both nodes' timelines show who pushed it, from their own loki"):
