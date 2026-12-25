@@ -51,7 +51,6 @@ use super::{
     wire::*,
 };
 
-/// how often the fleet is published: every scrape
 const TICK: Duration = Duration::from_secs(15);
 /// how long a tick waits for an answer, before the last one stands in
 const QUICK: Duration = Duration::from_secs(5);
@@ -79,21 +78,18 @@ pub struct Live {
     /// every node's Prometheus, this one's included, in registry order
     peers: Vec<(Hostname, Prometheus)>,
     feed: Arc<Feed>,
-    /// what the ticks know so far
     known: Mutex<Known>,
     /// the trends known, by step
     trends: Tapes<i64, Trends>,
     /// the lines counted, by which and by step
     volumes: Tapes<(LogQuery, i64), LogVolume>,
     alerts: Mutex<alerts::Memory>,
-    /// every unit that writes logs
     sources: feed::Kept,
 }
 
 #[derive(Default)]
 struct Known {
     answers: Answers,
-    /// the answers to [Named::HISTORY]
     history: Answers,
     memory: Memory,
 }
@@ -242,8 +238,6 @@ impl Live {
         self.known.lock().unwrap().memory.unsure()
     }
 
-    /// keeps the trends and the logs' volume of every range a browser can
-    /// name at hand
     async fn follow_trends(self: Arc<Self>) {
         let trends = async || {
             for range in Range::ALL {
@@ -288,7 +282,6 @@ impl Live {
         Ok(tape.on(&grid))
     }
 
-    /// `series` over every step of `grid`, narrowed by the matchers in `on`
     async fn ranges(
         &self,
         series: Named,

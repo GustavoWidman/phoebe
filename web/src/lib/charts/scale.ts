@@ -18,12 +18,10 @@ import {
 } from '#lib/derive/format.ts';
 import type { Ms } from '#lib/wire/model.ts';
 
-/** what a chart measures */
 export type Metric = 'cpu' | 'mem' | 'swap' | 'disk' | 'load' | 'net' | 'io' | 'temp' | 'latency';
 
 type Values = readonly (number | null)[];
 
-/** a value of `metric` in words */
 export const spell: Record<Metric, (v: number | null) => Quantity> = {
 	cpu: pct,
 	mem: pct,
@@ -123,7 +121,6 @@ export function path(values: Values, x: (i: number) => number, y: (v: number) =>
 	return d;
 }
 
-/** the area between the line and `base` */
 export function area(
 	values: Values,
 	x: (i: number) => number,

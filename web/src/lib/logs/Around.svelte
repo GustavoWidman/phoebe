@@ -44,7 +44,6 @@
 		else router.open(logsHref({ machine: [line.machine], unit: [line.unit] }));
 	}
 	const hide = () => change?.((f) => ({ unit: choose(f.unit, line.unit, 'out') }));
-	/** a moment, in the log around it */
 	const go = () => time.to(line.at);
 </script>
 

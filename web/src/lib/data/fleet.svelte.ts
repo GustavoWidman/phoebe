@@ -32,7 +32,6 @@ const LATE = 40_000;
 /** how long a lost connection stays unsaid: most come back at once */
 const PATIENCE = 4_000;
 
-/** how current the view is */
 export type Freshness =
 	/** following the fleet */
 	| 'live'

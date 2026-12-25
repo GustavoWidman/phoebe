@@ -28,7 +28,6 @@
 	let dialog: HTMLDialogElement;
 	let card: HTMLElement;
 	let leaving = $state(false);
-	/** how far the finger has pulled it down */
 	let pulled = $state(0);
 	let holding = $state(false);
 

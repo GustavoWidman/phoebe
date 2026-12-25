@@ -12,11 +12,9 @@ interface Kept {
 	at: number;
 }
 
-/** answers kept at most */
 const KEEP = 60;
 /** an answer this young needs no asking again */
 const FRESH = 15_000;
-/** how long after a failure to ask again */
 const RETRY = 10_000;
 const kept = new Map<string, Kept>();
 const asking = new Map<string, Promise<unknown>>();
@@ -27,7 +25,6 @@ function keep(url: string, value: unknown) {
 	if (kept.size > KEEP) kept.delete(kept.keys().next().value!);
 }
 
-/** the answer to `url`, from the network, asked once however many want it */
 function fetched<T>(url: string, parse: Parser<T>): Promise<T> {
 	const same = asking.get(url) as Promise<T> | undefined;
 	if (same) return same;

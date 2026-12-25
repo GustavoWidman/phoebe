@@ -99,7 +99,6 @@ let scroller: () => { scrollTop: number } = () => document.scrollingElement!;
 
 const leave = () => history.replaceState({ ...entry(), top: Math.round(scroller().scrollTop) }, '');
 
-/** goes to `to`, an address of the app with its query */
 function open(to: string, replace = false) {
 	const url = new URL(to, location.href);
 	if (url.pathname === location.pathname && url.search === location.search) return;

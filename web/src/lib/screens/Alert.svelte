@@ -65,7 +65,6 @@
 			return a.id !== alert.id && !said.has(title) && said.add(title);
 		});
 	});
-	/** the other times it fired */
 	const again = $derived(
 		history.alerts.filter((a) => alert && same(a, alert.id) && a.id !== alert.id)
 	);

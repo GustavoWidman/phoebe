@@ -155,7 +155,6 @@ impl<T: Strip> Tape<T> {
     }
 }
 
-/// the part of `strip` on `grid`
 fn cut<T: Strip>(strip: &T, grid: &Grid) -> T {
     let first = ((grid.from - strip.grid().from) / grid.step) as usize;
     let mut part = strip.clone();

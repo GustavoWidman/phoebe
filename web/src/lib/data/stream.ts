@@ -38,7 +38,6 @@ export interface Listener<T extends { kind: string }> {
 	/** reads one message; throws a ParseError for one off the contract */
 	parse(data: string): T;
 	events(events: T[]): void;
-	/** whether the stream is open */
 	open(open: boolean): void;
 }
 

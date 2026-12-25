@@ -81,9 +81,9 @@ fn a_time_that_is_not_the_rows_is_kept() {
     let late = info("2026-12-25 12:55:18.413029 INFO the job is done");
     assert_eq!(late.text, "the job is done");
     assert_eq!(fields(&late), [("time", "2026-12-25 12:55:18.413029")]);
-    // yesterday, at this hour
-    let yesterday = info("2026-12-23 15:02:18 the job is done");
-    assert_eq!(fields(&yesterday), [("time", "2026-12-23 15:02:18")]);
+    // two days before, at this hour
+    let before = info("2026-12-23 15:02:18 the job is done");
+    assert_eq!(fields(&before), [("time", "2026-12-23 15:02:18")]);
     for line in [
         "backup of 2026-12-25 15:02:18 done",
         "the disk check completed at Fri Dec 25 15:02:18 2026",

@@ -26,7 +26,6 @@ pub enum Source {
 }
 
 impl Source {
-    /// the fleet as every open stream shows it
     pub fn feed(&self) -> &Arc<Feed> {
         match self {
             Self::Fixture(fixture) => fixture.feed(),

@@ -25,7 +25,6 @@ export interface Moment {
 	href: string;
 }
 
-/** joins runs closer than `gap` */
 function joined(list: [number, number][], gap: number): [number, number][] {
 	const out: [number, number][] = [];
 	for (const run of list) {

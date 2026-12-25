@@ -52,7 +52,6 @@ impl Range {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "Span")]
 pub enum Window {
-    /// the last this long
     Last(Range),
     Between(Ms, Ms),
 }
@@ -139,7 +138,6 @@ impl Pick {
         }
     }
 
-    /// this one name
     pub fn one(name: &str) -> Self {
         Self {
             only: vec![name.to_owned()],

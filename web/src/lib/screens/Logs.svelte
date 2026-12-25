@@ -37,7 +37,6 @@
 	import { viewport } from '#lib/ui/viewport.svelte.ts';
 	import { parseLogSources, parseLogVolume } from '#lib/wire/parse.ts';
 
-	/** what a pause in typing is */
 	const PAUSE = 280;
 	const LEVELS = $derived([
 		['all', 'All'],

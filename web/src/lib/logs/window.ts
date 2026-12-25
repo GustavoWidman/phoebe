@@ -18,7 +18,6 @@ export function offsets(heights: Iterable<number> & { length: number }): Offsets
 	return out;
 }
 
-/** the row at `y` down the list */
 export function rowAt(rows: Offsets, y: number): number {
 	let first = 0;
 	let last = Math.max(0, rows.length - 2);

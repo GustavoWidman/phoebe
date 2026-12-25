@@ -8,7 +8,7 @@
 
 	let { machines }: { machines: readonly Machine[] } = $props();
 	const names = Object.keys(MEASURES) as MeasureName[];
-	/** what fits a phone, and what a narrow window can do without */
+	/** what a phone has room for, and what a narrow window has */
 	const FEW: MeasureName[] = ['cpu', 'mem', 'disk', 'load'];
 	const MOST: MeasureName[] = [...FEW, 'temp', 'rx', 'tx'];
 	const room = (n: MeasureName) => (FEW.includes(n) ? 'few' : MOST.includes(n) ? 'most' : 'all');

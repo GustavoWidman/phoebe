@@ -82,7 +82,6 @@ export class History {
 		return spans(this.trends!, up, (v) => v === null || v < 0.5);
 	}
 
-	/** a machine's measures at `at`, as the grid has them */
 	vitals(name: string, at: Ms): (Vitals & { up: number | null }) | null {
 		const t = this.trends;
 		const m = this.machine(name);

@@ -86,7 +86,6 @@ class Time {
 	hover = $state<Ms | null>(null);
 	/** the reader holds the playhead or marks out a span */
 	held = $state(false);
-	/** the span being marked out */
 	marked = $state.raw<{ from: Ms; to: Ms } | null>(null);
 
 	#glide() {
@@ -175,7 +174,6 @@ class Time {
 		this.span(start, start + len, false);
 	}
 
-	/** the window moved sideways */
 	pan(by: Ms) {
 		const { from, to } = this.#aim;
 		const end = Math.min(clock.now, to + by);
