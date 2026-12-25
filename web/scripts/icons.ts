@@ -3,9 +3,9 @@
  *
  *   bun scripts/icons.ts            (from web/)
  *
- * The icon is the crescent of the wordmark's glyph (src/lib/ui/Moon.svelte) on its
- * own: a violet crescent on a paper tile. coeus draws a paper ring on an ink tile, so the two
- * sit apart on a Home Screen. Rasterizing goes through
+ * The icon is the crescent of the wordmark's glyph (src/lib/ui/Moon.svelte) on its own: a
+ * violet crescent on a paper tile, or on a night one for a browser in the dark. coeus draws a
+ * paper ring on an ink tile, so the two sit apart on a Home Screen. Rasterizing goes through
  * Chromium; set CHROMIUM to a browser binary when the Playwright-managed one is not installed.
  */
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -13,23 +13,24 @@ import { dirname, resolve } from 'node:path';
 import { chromium } from '@playwright/test';
 
 const root = resolve(import.meta.dirname, '..');
-/** --bg and --acc of the light theme, from design/system.md */
-const BG = '#f6f6f3';
-const ACC = 'oklch(0.54 0.2 295)';
+/** --bg and --acc of each theme, from design/system.md */
+const LIGHT = { bg: '#f6f6f3', acc: 'oklch(0.54 0.2 295)' };
+const DARK = { bg: '#0b0b0c', acc: 'oklch(0.74 0.15 295)' };
 
 /**
  * The tile, with the crescent's disc `size` of it across: the disc in the accent, and the
  * paper's disc over it, moved up and to the right, which leaves the crescent.
  */
-function icon({ corner, size }: { corner: number; size: number }) {
+function icon({ corner, size, on = LIGHT }: { corner: number; size: number; on?: typeof LIGHT }) {
 	const r = (512 * size) / 2;
 	const n = (v: number) => +v.toFixed(2);
-	return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="${corner}" fill="${BG}"/><circle cx="${n(256 + r * 0.1)}" cy="${n(256 - r * 0.06)}" r="${n(r)}" fill="${ACC}"/><circle cx="${n(256 + r * 0.56)}" cy="${n(256 - r * 0.28)}" r="${n(r * 0.86)}" fill="${BG}"/></svg>\n`;
+	return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="${corner}" fill="${on.bg}"/><circle cx="${n(256 + r * 0.1)}" cy="${n(256 - r * 0.06)}" r="${n(r)}" fill="${on.acc}"/><circle cx="${n(256 + r * 0.56)}" cy="${n(256 - r * 0.28)}" r="${n(r * 0.86)}" fill="${on.bg}"/></svg>\n`;
 }
 
 const ROUNDED = 112;
 const svgs = {
-	'static/favicon.svg': icon({ corner: ROUNDED, size: 0.74 })
+	'static/favicon.svg': icon({ corner: ROUNDED, size: 0.74 }),
+	'static/favicon-dark.svg': icon({ corner: ROUNDED, size: 0.74, on: DARK })
 };
 const pngs: Record<string, { px: number; svg: string }> = {
 	'static/icons/icon-192.png': { px: 192, svg: icon({ corner: ROUNDED, size: 0.6 }) },
