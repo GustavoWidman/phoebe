@@ -70,6 +70,13 @@ pub fn plan(registry: &Registry, query: &LogQuery) -> Result<Plan, Refusal> {
     })
 }
 
+/// a question Loki refuses when it cannot read `pattern`, and answers at once
+/// when it can. asked for lines, it finds none rather than refuse
+pub fn read_expression(pattern: &str) -> String {
+    let pattern = quote(pattern);
+    format!(r#"label_replace(vector(0), "a", "", "b", {pattern})"#)
+}
+
 /// the units a service writes as: its own, or for one with neither a unit
 /// nor a probe the ones named after it. none for a service that is only
 /// known by the hosts it answers at

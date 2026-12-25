@@ -21,7 +21,7 @@ use tokio_tungstenite::tungstenite::Message;
 use super::Recorded;
 use crate::web::{
     live::{Live, now},
-    query::{LogAroundQuery, LogPageQuery, LogQuery, LogTailQuery, Order, Refusal},
+    query::{LogAroundQuery, LogPageQuery, LogQuery, LogTailQuery, Order, Refusal, Search},
     wire::{Level, LogEvent, LogLine, LogPage, Ms},
 };
 
@@ -103,6 +103,9 @@ impl Loki {
             return self.tail(stream, number("start")).await;
         }
         let _ = stream.read(&mut head).await;
+        if path.contains("/query?") {
+            return answer(stream, Self::expression(&query["query"])).await;
+        }
         tokio::time::sleep(self.slow).await;
         let (start, end) = (number("start"), number("end"));
         let mut found = self.lines.lock().unwrap().clone();
@@ -116,7 +119,7 @@ impl Loki {
             found.reverse();
         }
         found.truncate(number("limit") as usize);
-        let (status, body) = match end - start > self.patience || unreadable {
+        let found = match end - start > self.patience || unreadable {
             true => (
                 "504 Gateway Timeout",
                 "context deadline exceeded".to_owned(),
@@ -129,11 +132,20 @@ impl Loki {
                 )
             }
         };
-        let answer = format!(
-            "HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-            body.len()
-        );
-        let _ = stream.write_all(answer.as_bytes()).await;
+        answer(stream, found).await;
+    }
+
+    /// what it says of an expression alone: it reads no `++`
+    fn expression(logql: &str) -> (&'static str, String) {
+        match logql.contains("++") {
+            true => (
+                "400 Bad Request",
+                "parse error : invalid regex in label_replace: error parsing regexp: \
+                 invalid nested repetition operator: `++`\n"
+                    .to_owned(),
+            ),
+            false => ("200 OK", "{}".to_owned()),
+        }
     }
 
     async fn tail(self: Arc<Self>, stream: TcpStream, start: i64) {
@@ -167,6 +179,14 @@ impl Loki {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     }
+}
+
+async fn answer(mut stream: TcpStream, (status, body): (&str, String)) {
+    let answer = format!(
+        "HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let _ = stream.write_all(answer.as_bytes()).await;
 }
 
 fn loki(patience: i64, tails: Vec<Tail>) -> Arc<Loki> {
@@ -526,4 +546,42 @@ async fn a_line_is_shown_among_those_around_it() {
         .logs_around(&around(format!("{}-{:016x}", start, 7)))
         .await;
     assert!(matches!(missing, Err(Refusal::Missing(_))));
+}
+
+#[tokio::test]
+async fn an_expression_loki_cannot_read_is_refused_with_its_reason() {
+    let live = loki(30 * 24 * HOUR, Vec::new()).live().await;
+    let lines = |q: &str| LogQuery {
+        q: Search::parse(q).unwrap(),
+        ..LogQuery::default()
+    };
+    let ask = async |q: &str| {
+        live.logs(&LogPageQuery {
+            lines: lines(q),
+            from: None,
+            to: None,
+            before: None,
+            order: Order::Newest,
+            limit: 10,
+        })
+        .await
+    };
+    let refused = |answer: Result<LogPage, Refusal>| match answer {
+        Err(Refusal::Invalid(reason)) => reason,
+        answer => panic!("not refused: {answer:?}"),
+    };
+    let expected = "/c++/ is not a regular expression loki can read: \
+                    invalid nested repetition operator: `++`";
+    assert_eq!(refused(ask("a /c++/").await), expected);
+    let query = LogTailQuery {
+        lines: lines("/c++/"),
+        after: None,
+    };
+    let tail = live.tail(&query).await.map(|_| LogPage {
+        lines: Vec::new(),
+        before: None,
+        searched_to: Ms(0),
+    });
+    assert_eq!(refused(tail), expected);
+    assert!(ask(r"/c\+\+/ c++").await.is_ok());
 }
