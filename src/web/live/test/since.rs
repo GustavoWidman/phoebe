@@ -221,6 +221,23 @@ fn a_unit_comes_back_with_the_since_it_had() {
 }
 
 #[test]
+fn a_machine_that_is_off_keeps_its_hardware() {
+    let mut ticks = Ticks::new();
+    let mut cores = recorded(Named::Cores).unwrap();
+    cores.retain(|sample| sample.labels["machine"] != "lab");
+    let off = || vec![(Named::Cores, cores.clone())];
+    let first = ticks.after(0, off());
+    assert_eq!(machine(&first, "lab").hardware, None);
+    ticks.told();
+    let told = ticks.after(TICK, off());
+    let known = machine(&told, "lab").hardware.clone();
+    assert!(known.is_some());
+    ticks.history = Answers::default();
+    let later = ticks.after(TICK, off());
+    assert_eq!(machine(&later, "lab").hardware, known);
+}
+
+#[test]
 fn a_boot_time_that_drifts_is_the_same_boot() {
     let mut ticks = Ticks::new();
     ticks.told();

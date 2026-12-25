@@ -104,6 +104,8 @@ pub struct Memory {
     /// whether each machine answers
     machines: BTreeMap<Hostname, Held<bool>>,
     booted: BTreeMap<Hostname, i64>,
+    /// each machine's hardware as last scraped
+    hardware: BTreeMap<Hostname, Hardware>,
     /// that a unit failed, by machine and unit
     failed: BTreeMap<(Hostname, String), Held<bool>>,
     /// when each machine's failed units were last read
@@ -226,6 +228,13 @@ impl Tick<'_> {
             }
             memory.machines.insert(name.clone(), held);
         }
+        if let Some(scraped) = hardware(self.answers, &name.0) {
+            memory.hardware.insert(name.clone(), scraped);
+        } else if !memory.hardware.contains_key(name)
+            && let Some(kept) = hardware(self.history, &name.0)
+        {
+            memory.hardware.insert(name.clone(), kept);
+        }
         let held = memory.machines.get(name);
         let since = held.and_then(|held| held.since).map(Ms);
         let state = match held.is_some_and(|held| held.state) {
@@ -242,7 +251,7 @@ impl Tick<'_> {
             name: name.clone(),
             os: entry.os,
             always_on: entry.always_on,
-            hardware: hardware(self.answers, &name.0),
+            hardware: memory.hardware.get(name).cloned(),
             state,
         }
     }
@@ -527,7 +536,7 @@ fn disk(device: &str, fstype: &str) -> String {
     device[..end.unwrap_or(device.len())].to_owned()
 }
 
-/// as last scraped within a week
+/// a machine's hardware, if all of it was answered
 fn hardware(answers: &Answers, name: &str) -> Option<Hardware> {
     let on = [("machine", name)];
     let arch = answers

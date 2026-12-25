@@ -34,8 +34,11 @@ async fn record() {
     let now = now();
     let day = Recorded::DAY;
 
-    for series in Named::TICK.into_iter().chain(Named::HISTORY) {
-        let promql = series.promql(registry, "", 60);
+    let history = Named::HISTORY.map(|series| (series, Named::EVER));
+    let tick = Named::TICK.map(|series| (series, 60));
+    // a series in both is recorded as a tick asks for it
+    for (series, window) in history.into_iter().chain(tick) {
+        let promql = series.promql(registry, "", window);
         let body = live.prometheus.query_body(&promql).await.unwrap();
         write(&format!("prometheus/{}.json", series.name()), &body);
     }

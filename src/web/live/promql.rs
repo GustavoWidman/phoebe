@@ -135,16 +135,24 @@ impl Named {
         Self::Heartbeat,
     ];
 
-    /// what tells since when a state holds, each a walk over all that
-    /// prometheus keeps
-    pub const HISTORY: [Self; 6] = [
+    /// what the last few samples do not tell, each a walk over all that
+    /// prometheus keeps: since when a state holds, and the hardware of a
+    /// machine that is off. asked over [Named::EVER]
+    pub const HISTORY: [Self; 10] = [
         Self::LastUp,
         Self::LastDown,
         Self::ProbeLastFailed,
         Self::ProbeLastOk,
         Self::ProbeFirst,
         Self::UnitLeft,
+        Self::Uname,
+        Self::Cores,
+        Self::MemBytes,
+        Self::DiskBytes,
     ];
+
+    /// the window, in seconds, that stands for all that prometheus keeps
+    pub const EVER: u64 = 90 * 24 * 3_600;
 
     /// its name, which recorded answers are kept under
     pub fn name(self) -> String {
@@ -179,6 +187,11 @@ impl Named {
                 "max_over_time(timestamp({condition})[7d:1m]) or max_over_time(timestamp({condition})[{KEPT}:15m])"
             )
         };
+        // a machine's hardware, as last scraped however long ago
+        let latest = |selector: String| match window {
+            60 => selector,
+            _ => format!("last_over_time({selector}[{KEPT}:1h])"),
+        };
         let units = units(registry);
         let probe = "service, machine, prober";
 
@@ -187,28 +200,24 @@ impl Named {
             Self::LastUp => last(format!("{} == 1", sel("up", r#"job="node""#))),
             Self::LastDown => last(format!("{} == 0", sel("up", r#"job="node""#))),
             Self::BootTime => sel("node_boot_time_seconds", ""),
-            // a machine's hardware as last scraped, so one that is off
-            // still shows it
-            Self::Uname => format!("last_over_time({}[7d])", sel("node_uname_info", "")),
+            Self::Uname => latest(sel("node_uname_info", "")),
             Self::Cores => format!(
-                "count by (machine) (last_over_time({}[7d]))",
-                sel("node_cpu_seconds_total", r#"mode="idle""#)
+                "count by (machine) ({})",
+                latest(sel("node_cpu_seconds_total", r#"mode="idle""#))
             ),
             Self::MemBytes => format!(
-                "last_over_time({}[7d]) or last_over_time({}[7d])",
-                sel("node_memory_MemTotal_bytes", ""),
-                sel("node_memory_total_bytes", "")
+                "{} or {}",
+                latest(sel("node_memory_MemTotal_bytes", "")),
+                latest(sel("node_memory_total_bytes", ""))
             ),
-            Self::DiskBytes => format!(
-                "last_over_time({}[7d])",
-                sel("node_filesystem_size_bytes", r#"mountpoint="/""#)
-            ),
+            Self::DiskBytes => latest(sel("node_filesystem_size_bytes", r#"mountpoint="/""#)),
             // idle, iowait and steal are not work; dividing by all of it,
             // rather than counting cores, holds up on virtual machines whose
-            // idle counter runs faster than the clock
+            // idle counter runs faster than the clock. asking for what is
+            // not work reads the fewest samples
             Self::Cpu => format!(
-                "sum by (machine) (rate({}[{window}s])) / sum by (machine) (rate({}[{window}s]))",
-                sel("node_cpu_seconds_total", r#"mode!~"idle|iowait|steal""#),
+                "1 - sum by (machine) (rate({}[{window}s])) / sum by (machine) (rate({}[{window}s]))",
+                sel("node_cpu_seconds_total", r#"mode=~"idle|iowait|steal""#),
                 sel("node_cpu_seconds_total", "")
             ),
             // what darwin's Activity Monitor calls memory used: app memory,
@@ -353,7 +362,7 @@ const VOLUMES: &str = r#"fstype=~"ext[234]|xfs|btrfs|zfs|bcachefs|f2fs|jfs|apfs|
 /// but for the system volume
 const NOT_AN_IMAGE: &str = r#"unless on (machine, device, mountpoint) node_filesystem_readonly{fstype=~"apfs|hfs", mountpoint!="/"} == 1"#;
 
-/// all that prometheus keeps
+/// all that prometheus keeps, [Named::EVER] as PromQL writes it
 const KEPT: &str = "90d";
 
 /// how long a probe typically took over the window. the median, so that a few
