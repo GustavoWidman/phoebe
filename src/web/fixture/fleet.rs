@@ -329,13 +329,4 @@ impl ProbeSpec {
     pub fn certified(&self) -> bool {
         self.tls || self.target.starts_with("https://")
     }
-
-    /// the host it reaches
-    pub fn host(&self) -> &'static str {
-        let rest = self
-            .target
-            .split_once("://")
-            .map_or(self.target, |(_, rest)| rest);
-        rest.split(['/', ':', '?']).next().unwrap_or(rest)
-    }
 }

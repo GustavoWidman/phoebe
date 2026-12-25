@@ -23,24 +23,6 @@ pub struct Range {
     pub points: Vec<(i64, Option<f64>)>,
 }
 
-/// an alert as one Prometheus evaluates it, from `/api/v1/alerts`
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-pub struct RuleAlert {
-    pub labels: Labels,
-    #[serde(default)]
-    pub annotations: Labels,
-    pub state: RuleState,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum RuleState {
-    Pending,
-    Firing,
-    #[serde(other)]
-    Inactive,
-}
-
 #[derive(Clone)]
 pub struct Prometheus {
     http: reqwest::Client,
@@ -85,6 +67,11 @@ impl Prometheus {
         vector(&self.query_body(promql).await?).wrap_err_with(|| format!("asking {promql}"))
     }
 
+    /// every sample of a selector over a window, as they were taken
+    pub async fn samples(&self, promql: &str) -> Result<Vec<Range>> {
+        matrix(&self.query_body(promql).await?).wrap_err_with(|| format!("asking {promql}"))
+    }
+
     /// `promql` at every `step` seconds from `start` to `end`, epoch ms
     pub async fn range_body(
         &self,
@@ -109,14 +96,6 @@ impl Prometheus {
     pub async fn range(&self, promql: &str, start: i64, end: i64, step: i64) -> Result<Vec<Range>> {
         matrix(&self.range_body(promql, start, end, step).await?)
             .wrap_err_with(|| format!("asking {promql}"))
-    }
-
-    pub async fn alerts_body(&self) -> Result<String> {
-        self.get("/api/v1/alerts", &[]).await
-    }
-
-    pub async fn alerts(&self) -> Result<Vec<RuleAlert>> {
-        rule_alerts(&self.alerts_body().await?)
     }
 }
 
@@ -205,13 +184,4 @@ pub fn matrix(body: &str) -> Result<Vec<Range>> {
                 .collect(),
         })
         .collect())
-}
-
-/// `/api/v1/alerts`' answer
-pub fn rule_alerts(body: &str) -> Result<Vec<RuleAlert>> {
-    #[derive(Deserialize)]
-    struct Alerts {
-        alerts: Vec<RuleAlert>,
-    }
-    Ok(data::<Alerts>(body)?.alerts)
 }

@@ -6,7 +6,7 @@ export type Ms = number;
 export type Hostname = string & { readonly __host: unique symbol };
 /** a service's name in the registry */
 export type ServiceName = string & { readonly __service: unique symbol };
-/** an alert's alertmanager fingerprint, 16 hex digits */
+/** one firing of an alert, `<fingerprint>-<epoch seconds>`; the fingerprint alone names the latest */
 export type AlertId = string & { readonly __alert: unique symbol };
 
 /** `GET /api/hello`, the one route that answers before signing in, and it carries no fleet data */
@@ -263,7 +263,7 @@ export type Alert = {
   /** the registry service it is about, from its `service` and `machine` labels */
   service: ServiceId | null;
   summary: string;
-  /** the nodes whose prometheus fires it, or fired it once it resolved; a node that did not answer is left out */
+  /** the nodes whose prometheus fires it, or fired it if it resolved; a node that does not answer is left out */
   seen_by: Array<Hostname>;
   labels: { [key in string]: string };
 };
@@ -277,8 +277,6 @@ export type AlertDetail = {
   alert: Alert;
   /** oldest first */
   timeline: Array<TimelineEntry>;
-  /** the one chart that shows what fired it, around when it did */
-  chart: Charts | null;
 };
 
 export type TimelineEntry =
@@ -287,25 +285,33 @@ export type TimelineEntry =
   | { kind: "resolved"; at: Ms; node: Hostname }
   | { kind: "notified"; at: Ms; by: Hostname; resolved: boolean };
 
-/** `GET /api/trends`: the last 24 hours in 48 buckets of 30 minutes, oldest first, for sparklines and uptime bars. buckets start on the half hour, so a moment stays in its bucket; the last one is still filling. null where nothing was measured */
+/** `GET /api/trends`: every machine's measures and every service's checks over a range, all on one grid of `points` points. a point stands for the step that ends there, and is null where nothing was measured */
 export type Trends = {
-  /** when the first bucket starts */
+  /** the first point. every point is a whole number of steps since the epoch, so answers with one step share their points */
   from: Ms;
   step_ms: number;
+  points: number;
   /** in registry order */
   machines: Array<MachineTrend>;
   /** by name, then by machine */
   services: Array<ServiceTrend>;
 };
 
+/** each measure as [Vitals] has it */
 export type MachineTrend = {
   name: Hostname;
   /** the fraction of its scrapes it answered */
   up: Array<number | null>;
   cpu: Array<number | null>;
   mem: Array<number | null>;
-  /** bytes per second, received and sent together */
-  net: Array<number | null>;
+  disk: Array<number | null>;
+  swap: Array<number | null>;
+  load: Array<number | null>;
+  temp: Array<number | null>;
+  rx: Array<number | null>;
+  tx: Array<number | null>;
+  read: Array<number | null>;
+  write: Array<number | null>;
 };
 
 export type ServiceTrend = {
@@ -317,43 +323,21 @@ export type ServiceTrend = {
   latency: Array<number | null>;
 };
 
-/** `GET /api/charts`: every chart of one subject over a range, all on one grid of `points` points */
-export type Charts = {
-  of: Subject;
-  /** the first point. every point is a whole number of steps since the epoch, so answers within one step share their grid */
+/** `GET /api/latency`: how long each node's probes of one service took over a range, on the grid [Trends] has for it */
+export type Latency = {
   from: Ms;
   step_ms: number;
   points: number;
-  /** a chart the subject has nothing for is left out */
-  charts: Array<Chart>;
+  /** every node that probes, in registry order; none for a service without probes */
+  nodes: Array<NodeLatency>;
 };
 
-export type Subject = "fleet" | { machine: Hostname } | { service: ServiceId };
-
-export type Chart = {
-  metric: Metric;
-  lines: Array<Line>;
-};
-
-/** `cpu`, `mem`, `swap` and `disk` are fractions, `load` the 1-minute load average, `net` and `io` bytes per second, `temp` degrees Celsius, and `latency` milliseconds, the slowest of a service's probes */
-export type Metric =
-  | "cpu"
-  | "mem"
-  | "swap"
-  | "disk"
-  | "load"
-  | "net"
-  | "io"
-  | "temp"
-  | "latency";
-
-export type Line = {
-  /** the metric, `rx` or `tx` for a machine's `net`, `read` or `write` for its `io`, the node a latency is from, or the machine in the fleet's charts */
-  name: string;
-  /** one per point, each over the step that ends there; null where nothing was measured */
+export type NodeLatency = {
+  node: Hostname;
+  /** milliseconds the slowest probe took; null where one failed or nothing was measured */
   values: Array<number | null>;
-  /** for a latency, the spans a probe failed for a minute or more, as against the nulls where nothing was measured at all; absent when none did */
-  failing?: Array<[Ms, Ms]>;
+  /** the spans a probe failed for a minute or more, as against those where nothing was measured */
+  failing: Array<[Ms, Ms]>;
 };
 
 /** `GET /api/logs` */

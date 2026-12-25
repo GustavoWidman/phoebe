@@ -36,8 +36,6 @@ pub enum Named {
     Rx,
     /// bytes per second sent on the machine's own interfaces
     Tx,
-    /// [Named::Rx] and [Named::Tx] together
-    Net,
     /// bytes per second read from the machine's own disks
     Read,
     /// bytes per second written to the machine's own disks
@@ -95,12 +93,11 @@ pub enum Named {
     UnitShare,
     /// the median across probers of [Named::Latency], by service and machine
     ServiceLatency,
-    /// every alert firing, by its labels
-    Firing,
+    /// a sample of every alert at each evaluation of the window that fired
+    /// it, by its labels
+    Fired,
     /// every alert pending or firing, by its labels and `alertstate`
     Alerts,
-    /// 1 for every alert that fired within the window, by its labels
-    FiredWithin,
 }
 
 impl Named {
@@ -251,11 +248,6 @@ impl Named {
             Self::Load => gauge("node_load1", ""),
             Self::Rx => bytes("node_network_receive_bytes_total", OWN_INTERFACES),
             Self::Tx => bytes("node_network_transmit_bytes_total", OWN_INTERFACES),
-            Self::Net => format!(
-                "{} + {}",
-                bytes("node_network_receive_bytes_total", OWN_INTERFACES),
-                bytes("node_network_transmit_bytes_total", OWN_INTERFACES)
-            ),
             Self::Read => bytes("node_disk_read_bytes_total", OWN_DISKS),
             Self::Write => bytes("node_disk_written_bytes_total", OWN_DISKS),
             // a sensor that is not there reads 0 or less, or something no
@@ -330,12 +322,8 @@ impl Named {
                 "quantile by (service, machine) (0.5, {})",
                 Self::Latency.promql(registry, on, window)
             ),
-            Self::Firing => sel("ALERTS", r#"alertstate="firing""#),
+            Self::Fired => format!("{}[{window}s]", sel("ALERTS", r#"alertstate="firing""#)),
             Self::Alerts => sel("ALERTS", ""),
-            Self::FiredWithin => format!(
-                "max_over_time({}[{window}s])",
-                sel("ALERTS", r#"alertstate="firing""#)
-            ),
         }
     }
 }

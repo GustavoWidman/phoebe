@@ -12,7 +12,10 @@ use serde_json::Value;
 use super::typescript::{literals, names, typescript};
 use crate::web::{
     fixture::{Fixture, START},
-    query::{ChartsQuery, LogAroundQuery, LogPageQuery, LogQuery, LogVolumeQuery, Pick, Range, Window},
+    query::{
+        LatencyQuery, LogAroundQuery, LogPageQuery, LogQuery, LogVolumeQuery, Order, Pick, Range,
+        Window,
+    },
     wire::*,
 };
 
@@ -74,32 +77,30 @@ fn every_type_the_typescript_names_is_declared() {
     assert!(undeclared.is_empty(), "undeclared: {undeclared:?}");
 }
 
-/// the first three points of every line, enough to show their shape
-fn sample(mut charts: Charts) -> Charts {
-    charts.points = 3;
-    for line in charts.charts.iter_mut().flat_map(|chart| &mut chart.lines) {
-        line.values.truncate(3);
-        line.failing.truncate(1);
-    }
-    charts
-}
-
-/// the first three buckets of a machine and of a service of every kind
+/// the first three points of a machine and of a service of every kind
 fn sample_trends(mut trends: Trends) -> Trends {
     trends.machines.truncate(1);
     trends
         .services
         .retain(|service| ["lavalink", "norn", "portfolio"].contains(&service.name.0.as_str()));
-    let values = trends
-        .machines
-        .iter_mut()
-        .flat_map(|m| [&mut m.up, &mut m.cpu, &mut m.mem, &mut m.net])
-        .chain(
-            trends
-                .services
-                .iter_mut()
-                .flat_map(|s| [&mut s.up, &mut s.latency]),
-        );
+    let machines = trends.machines.iter_mut().flat_map(|m| {
+        [
+            &mut m.up,
+            &mut m.cpu,
+            &mut m.mem,
+            &mut m.disk,
+            &mut m.swap,
+            &mut m.load,
+            &mut m.temp,
+            &mut m.rx,
+            &mut m.tx,
+            &mut m.read,
+            &mut m.write,
+        ]
+    });
+    let services = trends.services.iter_mut();
+    let services = services.flat_map(|s| [&mut s.up, &mut s.latency]);
+    let values = machines.chain(services);
     values.for_each(|values| values.truncate(3));
     trends
 }
@@ -184,15 +185,16 @@ fn contract() -> String {
         alerts: Some(Vec::new()),
     };
 
-    let charts = [
-        Subject::Fleet,
-        Subject::Machine("lab".into()),
-        Subject::Service(ServiceId::new("oracle-2", "portfolio")),
-    ]
-    .map(|of| {
-        let window = Window::Last(Range::Hour);
-        sample(fixture.charts(&ChartsQuery { of, window }).unwrap())
-    });
+    let window = Window::Last(Range::Hour);
+    let mut latency = fixture
+        .latency(&LatencyQuery {
+            service: ServiceId::new("oracle-2", "portfolio"),
+            window,
+        })
+        .unwrap();
+    for node in &mut latency.nodes {
+        node.values.truncate(3);
+    }
 
     let logs = fixture
         .logs(&LogPageQuery {
@@ -204,6 +206,7 @@ fn contract() -> String {
             from: None,
             to: None,
             before: None,
+            order: Order::Newest,
             limit: 6,
         })
         .unwrap();
@@ -217,6 +220,7 @@ fn contract() -> String {
             from: None,
             to: None,
             before: None,
+            order: Order::Newest,
             limit: 6,
         })
         .unwrap();
@@ -226,14 +230,12 @@ fn contract() -> String {
             machine: "oracle-1".into(),
             unit: "lavalink.service".into(),
             n: 2,
-            raw: false,
         })
         .unwrap();
     let mut volume = fixture
         .log_volume(&LogVolumeQuery {
             lines: LogQuery::default(),
-            from: Some(Ms(START - 3_600_000)),
-            to: Some(Ms(START)),
+            window,
         })
         .unwrap();
     for counts in [&mut volume.error, &mut volume.warn, &mut volume.other] {
@@ -253,8 +255,7 @@ fn contract() -> String {
         .iter()
         .find(|alert| alert.rule == "DiskAlmostFull")
         .unwrap();
-    let mut alert = fixture.alert(&resolved.id).unwrap();
-    alert.chart = alert.chart.map(sample);
+    let alert = fixture.alert(&resolved.id).unwrap();
 
     let viewer = Viewer {
         login: "gustavo@github".into(),
@@ -270,7 +271,7 @@ fn contract() -> String {
         push: PushView,
         stream: Vec<StreamEvent>,
         trends: Trends,
-        charts: [Charts; 3],
+        latency: Latency,
         logs: LogPage,
         tail: Vec<LogEvent>,
         log_context: LogContext,
@@ -311,8 +312,8 @@ fn contract() -> String {
             StreamEvent::Change(change),
             StreamEvent::Expired,
         ],
-        trends: sample_trends(fixture.trends()),
-        charts,
+        trends: sample_trends(fixture.trends(window).unwrap()),
+        latency,
         logs,
         tail,
         log_context: context,

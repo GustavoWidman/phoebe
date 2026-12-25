@@ -52,9 +52,60 @@ name!(
     ServiceName
 );
 name!(
-    /// an alert's alertmanager fingerprint, 16 hex digits
+    /// one firing of an alert: its alertmanager fingerprint, 16 hex digits,
+    /// and the second it began, as `<fingerprint>-<epoch seconds>`. the
+    /// fingerprint alone names the latest firing
     AlertId
 );
+name!(
+    /// an alert's alertmanager fingerprint, the same every time it fires
+    Fingerprint
+);
+
+impl Fingerprint {
+    /// what alertmanager makes of an alert's labels: FNV-1a over the sorted
+    /// names and values, each followed by 0xff
+    pub fn of(labels: &BTreeMap<String, String>) -> Self {
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for text in labels.iter().flat_map(|(name, value)| [name, value]) {
+            for byte in text.bytes().chain([0xff]) {
+                hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+            }
+        }
+        Self(format!("{hash:016x}"))
+    }
+}
+
+impl AlertId {
+    pub fn new(alert: &Fingerprint, starts_at: Ms) -> Self {
+        Self(format!("{alert}-{}", starts_at.0.div_euclid(1_000)))
+    }
+
+    /// the alert, and when the firing began, in seconds, if it names one
+    fn parts(&self) -> (&str, Option<i64>) {
+        match self.0.split_once('-') {
+            Some((alert, began)) => (alert, began.parse().ok()),
+            None => (&self.0, None),
+        }
+    }
+
+    pub fn alert(&self) -> Fingerprint {
+        Fingerprint::from(self.parts().0)
+    }
+
+    /// the firing it names among `alerts`: the one that began closest to
+    /// when it says, as a node that answers late can move that by seconds
+    pub fn find(&self, alerts: Vec<Alert>) -> Option<Alert> {
+        let (alert, began) = self.parts();
+        let same = alerts
+            .into_iter()
+            .filter(|other| other.id.parts().0 == alert);
+        match began {
+            Some(began) => same.min_by_key(|other| (other.starts_at.0 / 1_000).abs_diff(began)),
+            None => same.max_by_key(|other| other.starts_at),
+        }
+    }
+}
 
 /// a service in the registry. two machines may each run a service of one
 /// name, so a service is its name and its machine together; services sort
@@ -502,8 +553,8 @@ pub struct Alert {
     /// labels
     pub service: Option<ServiceId>,
     pub summary: String,
-    /// the nodes whose prometheus fires it, or fired it once it resolved;
-    /// a node that did not answer is left out
+    /// the nodes whose prometheus fires it, or fired it if it resolved; a
+    /// node that does not answer is left out
     pub seen_by: Vec<Hostname>,
     pub labels: BTreeMap<String, String>,
 }
@@ -536,8 +587,6 @@ pub struct AlertDetail {
     pub alert: Alert,
     /// oldest first
     pub timeline: Vec<TimelineEntry>,
-    /// the one chart that shows what fired it, around when it did
-    pub chart: Option<Charts>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -565,22 +614,24 @@ pub enum TimelineEntry {
     },
 }
 
-/// `GET /api/trends`: the last 24 hours in 48 buckets of 30 minutes, oldest
-/// first, for sparklines and uptime bars. buckets start on the half hour, so
-/// a moment stays in its bucket; the last one is still filling. null where
-/// nothing was measured
+/// `GET /api/trends`: every machine's measures and every service's checks
+/// over a range, all on one grid of `points` points. a point stands for the
+/// step that ends there, and is null where nothing was measured
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Trends {
-    /// when the first bucket starts
+    /// the first point. every point is a whole number of steps since the
+    /// epoch, so answers with one step share their points
     pub from: Ms,
     pub step_ms: i64,
+    pub points: u32,
     /// in registry order
     pub machines: Vec<MachineTrend>,
     /// by name, then by machine
     pub services: Vec<ServiceTrend>,
 }
 
+/// each measure as [Vitals] has it
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct MachineTrend {
@@ -589,8 +640,14 @@ pub struct MachineTrend {
     pub up: Vec<Option<f64>>,
     pub cpu: Vec<Option<f64>>,
     pub mem: Vec<Option<f64>>,
-    /// bytes per second, received and sent together
-    pub net: Vec<Option<f64>>,
+    pub disk: Vec<Option<f64>>,
+    pub swap: Vec<Option<f64>>,
+    pub load: Vec<Option<f64>>,
+    pub temp: Vec<Option<f64>>,
+    pub rx: Vec<Option<f64>>,
+    pub tx: Vec<Option<f64>>,
+    pub read: Vec<Option<f64>>,
+    pub write: Vec<Option<f64>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -606,71 +663,28 @@ pub struct ServiceTrend {
     pub latency: Vec<Option<f64>>,
 }
 
-/// `GET /api/charts`: every chart of one subject over a range, all on one
-/// grid of `points` points
+/// `GET /api/latency`: how long each node's probes of one service took over
+/// a range, on the grid [Trends] has for it
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
-pub struct Charts {
-    pub of: Subject,
-    /// the first point. every point is a whole number of steps since the
-    /// epoch, so answers within one step share their grid
+pub struct Latency {
     pub from: Ms,
     pub step_ms: i64,
     pub points: u32,
-    /// a chart the subject has nothing for is left out
-    pub charts: Vec<Chart>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[serde(rename_all = "snake_case")]
-pub enum Subject {
-    /// every machine
-    Fleet,
-    Machine(Hostname),
-    Service(ServiceId),
+    /// every node that probes, in registry order; none for a service
+    /// without probes
+    pub nodes: Vec<NodeLatency>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
-pub struct Chart {
-    pub metric: Metric,
-    pub lines: Vec<Line>,
-}
-
-/// `cpu`, `mem`, `swap` and `disk` are fractions, `load` the 1-minute load
-/// average, `net` and `io` bytes per second, `temp` degrees Celsius, and
-/// `latency` milliseconds, the slowest of a service's probes
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[serde(rename_all = "snake_case")]
-pub enum Metric {
-    Cpu,
-    Mem,
-    Swap,
-    Disk,
-    Load,
-    Net,
-    Io,
-    Temp,
-    Latency,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-pub struct Line {
-    /// the metric, `rx` or `tx` for a machine's `net`, `read` or `write` for
-    /// its `io`, the node a latency is from, or the machine in the fleet's
-    /// charts
-    pub name: String,
-    /// one per point, each over the step that ends there; null where nothing
-    /// was measured
+pub struct NodeLatency {
+    pub node: Hostname,
+    /// milliseconds the slowest probe took; null where one failed or
+    /// nothing was measured
     pub values: Vec<Option<f64>>,
-    /// for a latency, the spans a probe failed for a minute or more, as
-    /// against the nulls where nothing was measured at all; absent when none
-    /// did
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    #[cfg_attr(test, ts(optional, as = "Option<Vec<(Ms, Ms)>>"))]
+    /// the spans a probe failed for a minute or more, as against those where
+    /// nothing was measured
     pub failing: Vec<(Ms, Ms)>,
 }
 

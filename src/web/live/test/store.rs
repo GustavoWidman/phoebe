@@ -126,7 +126,6 @@ async fn real_store_pages_join() {
                 machine: line.machine.clone(),
                 unit: line.unit.clone(),
                 n: 40,
-                raw: false,
             })
             .await
             .unwrap();
@@ -206,7 +205,7 @@ async fn real_store_volumes() {
 
     // against what pages hold, line by line
     let (from, to) = (to - 1_800_000, to);
-    let query = format!("from={from}&to={to}&limit=1000&raw=1");
+    let query = format!("from={from}&to={to}&limit=1000");
     let mut counted = [0u64; 3];
     let mut before = String::new();
     loop {
@@ -226,8 +225,7 @@ async fn real_store_volumes() {
     let volume = live
         .log_volume(&LogVolumeQuery {
             lines: LogQuery::default(),
-            from: Some(Ms(from.div_euclid(15_000) * 15_000)),
-            to: Some(Ms(to)),
+            window: Window::Between(Ms(from.div_euclid(15_000) * 15_000), Ms(to)),
         })
         .await
         .unwrap();

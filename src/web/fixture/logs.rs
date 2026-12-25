@@ -16,7 +16,8 @@ use super::{
     },
 };
 use crate::web::{
-    live::read::{Written, plain, read},
+    grid::Grid,
+    live::read::{Written, read},
     query::{LineId, Pattern, Pick, Search},
     wire::{Hostname, Level, LogLine, LogSource, LogVolume, Ms, ServiceName, UnitState},
 };
@@ -66,7 +67,7 @@ impl Entry {
         self.id.ns / 1_000_000
     }
 
-    fn log_line(self, raw: bool) -> Option<LogLine> {
+    fn log_line(self) -> Option<LogLine> {
         let at = Ms(self.at());
         let reading = read(Written {
             line: &self.line,
@@ -74,18 +75,14 @@ impl Entry {
             machine: self.machine,
             filed: self.filed,
         })?;
-        let (text, fields) = match raw {
-            true => (plain(&self.line).into_owned(), Vec::new()),
-            false => (reading.text, reading.fields),
-        };
         Some(LogLine {
             id: self.id.to_string(),
             at,
             machine: Hostname::from(self.machine),
             unit: self.unit.to_owned(),
             level: reading.level,
-            text,
-            fields,
+            text: reading.text,
+            fields: reading.fields,
             more: reading.more,
         })
     }
@@ -96,12 +93,9 @@ impl Entry {
 pub struct Filter {
     pub machine: Pick,
     pub unit: Pick,
-    /// lines that name one of these hosts
-    pub hosts: Vec<&'static str>,
     /// each an expression a line has to match, or must not
     pub terms: Vec<(bool, Regex)>,
     pub level: Option<Level>,
-    pub raw: bool,
 }
 
 /// whether `name`, a unit or a launchd label, is the one that writes as
@@ -138,11 +132,9 @@ impl Filter {
     }
 
     fn holds(&self, line: &str) -> bool {
-        (self.hosts.is_empty() || self.hosts.iter().any(|host| line.contains(host)))
-            && self
-                .terms
-                .iter()
-                .all(|(wanted, regex)| regex.is_match(line) == *wanted)
+        self.terms
+            .iter()
+            .all(|(wanted, regex)| regex.is_match(line) == *wanted)
     }
 }
 
@@ -165,14 +157,15 @@ pub fn between(from: i64, to: i64, filter: &Filter) -> Vec<(LineId, LogLine)> {
     entries.sort_by_key(|entry| (entry.id.ns, entry.id.hash));
     entries
         .into_iter()
-        .filter_map(|entry| Some((entry.id, entry.log_line(filter.raw)?)))
+        .filter_map(|entry| Some((entry.id, entry.log_line()?)))
         .filter(|(_, line)| filter.level.is_none_or(|least| line.level <= least))
         .collect()
 }
 
-/// how many of the lines `filter` wants there are in each of `buckets`
-/// steps from `from`, up to `now`
-pub fn volume(from: i64, step: i64, buckets: usize, now: i64, filter: &Filter) -> LogVolume {
+/// how many of the lines `filter` wants there are from each point of `grid`
+/// to the next, up to `now`
+pub fn volume(grid: &Grid, now: i64, filter: &Filter) -> LogVolume {
+    let (from, step, buckets) = (grid.from, grid.step, grid.points);
     let mut volume = LogVolume {
         from: Ms(from),
         step_ms: step,
@@ -521,7 +514,6 @@ fn scripted() -> &'static [Entry] {
             (GC, "oracle-2", "nix-gc.service", Info, "deleting garbage... 1841 store paths deleted, 39.2 GiB freed".into()),
             (LAPTOP_SLEEPS - 2 * SECOND, "laptop-mac", "/var/log/system.log", Info, "kernel[0]: PMRD: Sleep reason: Clamshell Sleep".into()),
             (brt(14, 56, 12), "oracle-1", "lavalink.service", Warn, "Java heap 1.96 GiB of 2.00 GiB in use, GC overhead 41%".into()),
-            
             (LAVALINK_OOM + 300, "oracle-1", "systemd", Error, exited.into()),
             (LAVALINK_FAILED, "oracle-1", "systemd", Error, "lavalink.service: Start request repeated too quickly.".into()),
             (LAVALINK_FAILED + 200, "oracle-1", "systemd", Error, "lavalink.service: Failed with result 'exit-code'.".into()),

@@ -15,7 +15,7 @@ use super::{
 };
 use crate::web::{
     grid::Unit,
-    wire::{Metric, Severity, UnitState},
+    wire::{Severity, UnitState},
 };
 
 pub const SECOND: i64 = 1_000;
@@ -272,6 +272,30 @@ fn seed(machine: &MachineSpec, metric: u64) -> u64 {
     index * 16 + metric
 }
 
+/// what a machine measures; `Net` is received and sent, `Io` read and written
+#[derive(Clone, Copy, Debug)]
+pub enum Metric {
+    Cpu,
+    Mem,
+    Swap,
+    Disk,
+    Load,
+    Net,
+    Io,
+    Temp,
+}
+
+impl Metric {
+    fn unit(self) -> Unit {
+        match self {
+            Self::Cpu | Self::Mem | Self::Swap | Self::Disk => Unit::Fraction,
+            Self::Load => Unit::Load,
+            Self::Net | Self::Io => Unit::Bytes,
+            Self::Temp => Unit::Celsius,
+        }
+    }
+}
+
 /// `metric` of `machine` at `at`, whether or not it was up: a value for each
 /// of its lines, none for what the machine does not have
 pub fn metric(machine: &MachineSpec, metric: Metric, at: i64) -> Vec<f64> {
@@ -335,11 +359,10 @@ pub fn metric(machine: &MachineSpec, metric: Metric, at: i64) -> Vec<f64> {
             .map(|temp| around(temp, 9) + if busy { 26.0 } else { 0.0 })
             .into_iter()
             .collect(),
-        Metric::Latency => vec![],
     };
     values
         .into_iter()
-        .map(|value| Unit::of(metric).round(value))
+        .map(|value| metric.unit().round(value))
         .collect()
 }
 
@@ -451,8 +474,6 @@ pub struct Incident {
     pub cleared: Option<i64>,
     /// the node that pushed it, for a page
     pub notified_by: Option<&'static str>,
-    /// the metric that shows it: its service's if `Latency`, else its machine's
-    pub chart: Option<Metric>,
     /// the rule's summary, as evaluated at a moment it fired
     pub summary: fn(i64) -> String,
 }
@@ -468,7 +489,6 @@ pub const INCIDENTS: [Incident; 4] = [
         wait: 5 * MINUTE,
         cleared: Some(LAB_LOKI_DOWN.1),
         notified_by: Some("oracle-1"),
-        chart: None,
         summary: |_| "loki on lab is down".into(),
     },
     Incident {
@@ -481,7 +501,6 @@ pub const INCIDENTS: [Incident; 4] = [
         wait: 10 * MINUTE,
         cleared: Some(CERT_RENEWED),
         notified_by: None,
-        chart: None,
         summary: |at| {
             format!(
                 "the certificate of https://derp.r3dlust.com, for derp on oracle-2, expires in {}",
@@ -505,7 +524,6 @@ pub const INCIDENTS: [Incident; 4] = [
         wait: 15 * MINUTE,
         cleared: Some(GC),
         notified_by: Some("altar"),
-        chart: Some(Metric::Disk),
         summary: |at| {
             let free = 1.0 - oracle_2_disk(at);
             format!("/ on oracle-2 is {} free", humanize_percentage(free))
@@ -526,7 +544,6 @@ pub const INCIDENTS: [Incident; 4] = [
         wait: MINUTE,
         cleared: Some(LAVALINK_RESTARTED),
         notified_by: Some("oracle-2"),
-        chart: Some(Metric::Mem),
         summary: |_| "lavalink failed on oracle-1".into(),
     },
 ];

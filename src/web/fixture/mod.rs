@@ -37,8 +37,8 @@ use super::{
     feed::Feed,
     push::{Push, endpoint_hash},
     query::{
-        ChartsQuery, LineId, LogAroundQuery, LogPageQuery, LogQuery, LogTailQuery, LogVolumeQuery,
-        Pick, Refusal,
+        LatencyQuery, LineId, LogAroundQuery, LogPageQuery, LogQuery, LogTailQuery, LogVolumeQuery,
+        Order, Pick, Refusal, Window,
     },
     session::{Key, Sessions},
     signin::Signin,
@@ -46,7 +46,7 @@ use super::{
     source::Source,
     whois::{CAPABILITY, Peer, Whois},
     wire::{
-        Alert, AlertDetail, AlertId, Charts, FixtureClock, LogContext, LogEvent, LogLine, LogPage,
+        Alert, AlertDetail, AlertId, FixtureClock, Latency, LogContext, LogEvent, LogLine, LogPage,
         LogSource, LogVolume, Ms, PushView, Trends,
     },
 };
@@ -247,12 +247,12 @@ impl Fixture {
             .with_state(self.clone())
     }
 
-    pub fn trends(&self) -> Trends {
-        world::trends(self.moment())
+    pub fn trends(&self, window: Window) -> Result<Trends, Refusal> {
+        Ok(world::trends(&window.grid(self.moment())?))
     }
 
-    pub fn charts(&self, query: &ChartsQuery) -> Result<Charts, Refusal> {
-        world::charts(query, self.moment())
+    pub fn latency(&self, query: &LatencyQuery) -> Result<Latency, Refusal> {
+        world::latency(&query.service, &query.window.grid(self.moment())?)
     }
 
     pub fn alerts(&self, range: i64) -> Vec<Alert> {
@@ -269,6 +269,21 @@ impl Fixture {
         let now = self.now();
         let floor = query.from.map_or(0, |from| from.0).max(now - HISTORY);
         let to = query.to.map_or(now, |to| (to.0 - 1).min(now));
+        if query.order == Order::Oldest {
+            let mut lines = Vec::new();
+            let mut from = floor;
+            while from <= to && lines.len() < limit {
+                let upto = (from + HOUR - 1).min(to);
+                lines.extend(logs::between(from, upto, &filter));
+                from = upto + 1;
+            }
+            lines.truncate(limit);
+            return Ok(LogPage {
+                lines: lines.into_iter().rev().map(|(_, line)| line).collect(),
+                before: None,
+                searched_to: Ms(floor),
+            });
+        }
         let mut upper = LineId {
             ns: (to + 1) * NS,
             hash: 0,
@@ -297,7 +312,6 @@ impl Fixture {
         let filter = filter(&LogQuery {
             machine: Pick::one(&query.machine.0),
             unit: Pick::one(&query.unit),
-            raw: query.raw,
             ..LogQuery::default()
         })?;
         let (at, now) = (id.ns / NS, self.now());
@@ -332,8 +346,11 @@ impl Fixture {
 
     pub fn log_volume(&self, query: &LogVolumeQuery) -> Result<LogVolume, Refusal> {
         let filter = filter(&query.lines)?;
-        let (from, step, buckets) = query.buckets()?;
-        Ok(logs::volume(from, step, buckets, self.now(), &filter))
+        Ok(logs::volume(
+            &query.buckets(self.now())?,
+            self.now(),
+            &filter,
+        ))
     }
 
     pub fn log_sources(&self) -> Vec<LogSource> {
@@ -424,35 +441,8 @@ fn filter(query: &LogQuery) -> Result<Filter, Refusal> {
         machine: query.machine.clone(),
         unit: query.unit.clone(),
         level: query.level,
-        raw: query.raw,
         ..Filter::default()
     };
     filter.search(&query.q).map_err(Refusal::Invalid)?;
-    if let Some(id) = &query.service {
-        let service =
-            fleet::service(id).ok_or_else(|| Refusal::Missing(format!("no service {id}")))?;
-        if !query.machine.admits(service.machine) {
-            return Err(Refusal::Invalid(format!(
-                "{id} does not run on the machine asked for"
-            )));
-        }
-        let own = match service.unit {
-            Some(unit) => Some(unit.to_owned()),
-            None if service.probes.is_empty() => Some(format!("{}.service", service.name)),
-            None => None,
-        };
-        match own {
-            Some(_) if !query.unit.only.is_empty() => {
-                return Err(Refusal::Invalid(
-                    "give a unit or a service, not both".into(),
-                ));
-            }
-            Some(unit) => {
-                filter.machine = Pick::one(service.machine);
-                filter.unit.only = vec![unit];
-            }
-            None => filter.hosts = service.probes.iter().map(|probe| probe.host()).collect(),
-        }
-    }
     Ok(filter)
 }

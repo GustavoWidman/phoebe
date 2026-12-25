@@ -90,18 +90,6 @@ impl ProbeEntry {
             _ => self.tls,
         }
     }
-
-    /// the host it reaches, which log lines about the service name
-    pub fn host(&self) -> &str {
-        let rest = self
-            .target
-            .split_once("://")
-            .map_or(self.target.as_str(), |(_, rest)| rest);
-        let authority = rest.split(['/', '?']).next().unwrap_or(rest);
-        authority
-            .rsplit_once(':')
-            .map_or(authority, |(host, _)| host)
-    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]

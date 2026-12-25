@@ -1,6 +1,7 @@
 //! the real fleet's answers, recorded from a node's stores by [record],
 //! parsed into the wire types as the live source parses them
 
+mod alerts;
 mod answers;
 mod feed;
 mod heartbeat;
@@ -13,22 +14,19 @@ mod since;
 mod store;
 mod trends;
 
-use std::{
-    collections::{BTreeMap, HashMap},
-    path::Path,
-};
+use std::path::Path;
 
 use serde::Deserialize;
 
 use super::{
     alertmanager,
-    alerts::{self, Seen, Sources},
+    alerts::Memory as AlertMemory,
     prometheus,
     promql::Named,
     registry::Registry,
     snapshot::{self, Answers, Memory, Tick},
 };
-use crate::web::wire::{Alert, Hostname, Snapshot};
+use crate::web::wire::Snapshot;
 
 const RECORDED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/web/live/test/recorded");
 
@@ -36,7 +34,6 @@ const RECORDED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/web/live/test/r
 pub struct Recorded {
     pub registry: Registry,
     pub now: i64,
-    pub history_step: i64,
 }
 
 impl Recorded {
@@ -51,13 +48,11 @@ impl Recorded {
         #[derive(Deserialize)]
         struct Meta {
             now: i64,
-            history_step: i64,
         }
         let meta: Meta = serde_json::from_str(&Self::file("meta.json")).unwrap();
         Self {
             registry: Registry::parse(Self::file("fleet.json").as_bytes()).unwrap(),
             now: meta.now,
-            history_step: meta.history_step,
         }
     }
 
@@ -83,33 +78,15 @@ impl Recorded {
         self.answers_to(&Named::HISTORY)
     }
 
-    pub fn alerts(&self) -> Vec<Alert> {
-        let firing =
-            alertmanager::firing(&Self::file("alertmanager/alerts.json"), self.now).unwrap();
-        let history = prometheus::matrix(&Self::file("prometheus/history.json")).unwrap();
-        let episodes = alerts::episodes(&history, self.history_step);
-        let seen: BTreeMap<Hostname, Seen> = self
-            .registry
-            .nodes
-            .iter()
-            .map(|node| {
-                let rules =
-                    prometheus::rule_alerts(&Self::file(&format!("nodes/{node}/alerts.json")))
-                        .unwrap();
-                let fired =
-                    prometheus::vector(&Self::file(&format!("nodes/{node}/fired.json"))).unwrap();
-                (node.clone(), Seen::new(&rules, &fired))
-            })
-            .collect();
-        alerts::list(&Sources {
-            now: self.now,
-            range: Self::DAY,
-            firing: Some(&firing),
-            episodes: &episodes,
-            step: self.history_step,
-            seen: &seen,
-            summaries: &HashMap::new(),
-        })
+    pub fn alerts(&self) -> AlertMemory {
+        let mut alerts = AlertMemory::default();
+        let cluster = Self::file("alertmanager/alerts.json");
+        alerts.learn_cluster(self.now, alertmanager::firing(&cluster, self.now).unwrap());
+        for node in &self.registry.nodes {
+            let fired = Self::file(&format!("nodes/{node}/fired.json"));
+            alerts.learn(node, self.now, &prometheus::matrix(&fired).unwrap());
+        }
+        alerts
     }
 
     /// the first tick's snapshot, with the history known
@@ -136,6 +113,7 @@ impl Recorded {
             answers,
             history: &self.history(),
         };
-        snapshot::build(&tick, memory, self.alerts())
+        let alerts = self.alerts().list(self.now, Self::DAY);
+        snapshot::build(&tick, memory, alerts)
     }
 }

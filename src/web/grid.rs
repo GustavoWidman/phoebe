@@ -1,7 +1,7 @@
-//! the moments a chart and a trend have values at, and how precise those
-//! values are, the same for the real fleet and the simulated one
+//! the moments a chart has values at, and how precise those values are, the
+//! same for the real fleet and the simulated one
 
-use super::wire::{Metric, Ms};
+use super::wire::Ms;
 
 /// the scrape interval, the finest step worth asking for
 pub const SCRAPE: i64 = 15_000;
@@ -93,19 +93,6 @@ impl Grid {
     }
 }
 
-/// a day in half hours, which start on the half hour, the last still going on
-pub struct Buckets;
-
-impl Buckets {
-    pub const COUNT: usize = 48;
-    pub const STEP: i64 = 30 * 60_000;
-
-    /// when the first bucket starts at `now`
-    pub fn from(now: i64) -> i64 {
-        now.div_euclid(Self::STEP) * Self::STEP - (Self::COUNT as i64 - 1) * Self::STEP
-    }
-}
-
 /// `value` to `digits` decimals
 fn round(value: f64, digits: i32) -> f64 {
     let scale = 10_f64.powi(digits);
@@ -129,16 +116,6 @@ pub enum Unit {
 }
 
 impl Unit {
-    pub fn of(metric: Metric) -> Self {
-        match metric {
-            Metric::Cpu | Metric::Mem | Metric::Swap | Metric::Disk => Self::Fraction,
-            Metric::Load => Self::Load,
-            Metric::Net | Metric::Io => Self::Bytes,
-            Metric::Temp => Self::Celsius,
-            Metric::Latency => Self::Millis,
-        }
-    }
-
     pub fn round(self, value: f64) -> f64 {
         match self {
             Self::Fraction => round(value.clamp(0.0, 1.0), 4),

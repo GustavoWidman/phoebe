@@ -63,6 +63,7 @@ impl Feed {
     }
 
     /// what was last published
+    #[cfg(test)]
     pub fn snapshot(&self) -> Arc<Snapshot> {
         self.published.lock().unwrap().snapshot.clone()
     }

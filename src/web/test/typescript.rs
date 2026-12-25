@@ -72,11 +72,8 @@ pub fn typescript() -> String {
         (Trends::docs(), Trends::decl(&config)),
         (MachineTrend::docs(), MachineTrend::decl(&config)),
         (ServiceTrend::docs(), ServiceTrend::decl(&config)),
-        (Charts::docs(), Charts::decl(&config)),
-        (Subject::docs(), Subject::decl(&config)),
-        (Chart::docs(), Chart::decl(&config)),
-        (Metric::docs(), Metric::decl(&config)),
-        (Line::docs(), Line::decl(&config)),
+        (Latency::docs(), Latency::decl(&config)),
+        (NodeLatency::docs(), NodeLatency::decl(&config)),
         (LogPage::docs(), LogPage::decl(&config)),
         (LogLine::docs(), LogLine::decl(&config)),
         (Level::docs(), Level::decl(&config)),
@@ -96,7 +93,7 @@ pub fn typescript() -> String {
          export type Hostname = string & { readonly __host: unique symbol };\n\
          /** a service's name in the registry */\n\
          export type ServiceName = string & { readonly __service: unique symbol };\n\
-         /** an alert's alertmanager fingerprint, 16 hex digits */\n\
+         /** one firing of an alert, `<fingerprint>-<epoch seconds>`; the fingerprint alone names the latest */\n\
          export type AlertId = string & { readonly __alert: unique symbol };\n",
     );
     for (docs, declaration) in declarations {

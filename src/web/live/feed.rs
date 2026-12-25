@@ -1,6 +1,6 @@
 //! the routes under `GET /api/logs`, answered from this node's Loki: pages
-//! that look back a window at a time, what a unit wrote around a line, how
-//! many lines there are over time, and which units write ([tail] is beside)
+//! that look back a window at a time, what a unit wrote around a line, and
+//! which units write ([tail] is beside)
 
 mod tail;
 
@@ -20,11 +20,11 @@ use super::{
     prometheus::{self, Labels},
 };
 use crate::web::{
-    query::{LineId, LogAroundQuery, LogPageQuery, LogQuery, LogVolumeQuery, Pick, Refusal},
-    wire::{Hostname, Level, LogContext, LogLine, LogPage, LogSource, LogVolume, Ms},
+    query::{LineId, LogAroundQuery, LogPageQuery, LogQuery, Order, Pick, Refusal},
+    wire::{Hostname, Level, LogContext, LogLine, LogPage, LogSource, Ms},
 };
 
-const MS: i64 = 1_000_000;
+pub const MS: i64 = 1_000_000;
 const HOUR: i64 = 3_600_000 * MS;
 const DAY: i64 = 24 * HOUR;
 /// how far back logs go: Loki's retention
@@ -32,12 +32,9 @@ const HISTORY: i64 = 30 * DAY;
 /// how long a page looks for lines before it answers with what it has
 const PATIENCE: Duration = Duration::from_millis(1_500);
 /// the longest time asked for at once
-const WIDEST: i64 = 7 * DAY;
+pub const WIDEST: i64 = 7 * DAY;
 /// a time this short that Loki cannot answer for is not worth splitting
 const NARROWEST: i64 = 60_000 * MS;
-/// up to here a volume counts the levels lines name themselves; over longer
-/// times that takes too long, and it counts the ones they are filed at
-const CLOSE_COUNT: i64 = 25 * 3_600_000;
 /// how old the list of sources gets
 pub const SOURCES_EVERY: Duration = Duration::from_secs(300);
 
@@ -154,7 +151,7 @@ async fn look_back(
                 let searched = look.from - found.from;
                 look.from = found.from;
                 look.lines.extend(found.entries.iter().filter_map(|entry| {
-                    let line = entry.log_line(plan.raw)?;
+                    let line = entry.log_line()?;
                     plan.wants(line.level).then_some((entry.ns, line))
                 }));
                 // no more than the last window's pace leaves time for
@@ -248,6 +245,15 @@ impl Live {
         let limit = query.limit.clamp(1, LogPageQuery::MAX_LIMIT);
         let floor = (now() * MS - HISTORY).max(query.from.map_or(0, |from| from.0 * MS));
         let mut end = query.to.map_or_else(upto, |to| (to.0 * MS).min(upto()));
+        if query.order == Order::Oldest {
+            let mut lines = self.newer(&plan, floor, end, limit).await?;
+            lines.drain(..lines.len().saturating_sub(limit));
+            return Ok(LogPage {
+                lines,
+                before: None,
+                searched_to: Ms(floor.div_euclid(MS)),
+            });
+        }
         if let Some(before) = &query.before {
             let before: i64 = before
                 .parse()
@@ -266,7 +272,6 @@ impl Live {
             &LogQuery {
                 machine: Pick::one(&query.machine.0),
                 unit: Pick::one(&query.unit),
-                raw: query.raw,
                 ..LogQuery::default()
             },
         )?;
@@ -278,18 +283,18 @@ impl Live {
             .iter()
             .position(|entry| entry.id() == id)
             .ok_or_else(missing)?;
-        let line = moment.entries[at].log_line(query.raw).ok_or_else(missing)?;
+        let line = moment.entries[at].log_line().ok_or_else(missing)?;
         let read = |entries: &[Entry]| -> Vec<LogLine> {
             entries
                 .iter()
-                .filter_map(|entry| entry.log_line(query.raw))
+                .filter_map(|entry| entry.log_line())
                 .collect()
         };
 
         let floor = now() * MS - HISTORY;
         let (before, after) = tokio::join!(
             look_back(&self.loki, &plan, floor, id.ns, n, PATIENCE),
-            self.newer(&plan, id.ns + 1, n),
+            self.newer(&plan, id.ns + 1, upto(), n),
         );
         let mut older = read(&moment.entries[at + 1..]);
         older.extend(before?.lines.into_iter().map(|(_, line)| line));
@@ -300,111 +305,31 @@ impl Live {
         Ok(LogContext { newer, line, older })
     }
 
-    /// at least the `n` lines that follow `start`, if there are as many,
+    /// at least the first `n` lines in `[start, end)`, if there are as many,
     /// newest first
-    async fn newer(&self, plan: &Plan, start: i64, n: usize) -> Result<Vec<LogLine>, Failure> {
+    async fn newer(
+        &self,
+        plan: &Plan,
+        start: i64,
+        end: i64,
+        n: usize,
+    ) -> Result<Vec<LogLine>, Failure> {
         let begun = Instant::now();
-        let queries = plan.every_level();
+        let queries = plan.lines();
         let mut lines: Vec<LogLine> = Vec::new();
-        let (mut from, end) = (start, upto());
+        let mut from = start;
         let mut window = DAY;
         while from < end && lines.len() < n && begun.elapsed() < PATIENCE {
             let to = (from + window).min(end);
             let (entries, reached) =
                 look_ahead(&self.loki, &queries, from, to, n + n / 4 + 20).await?;
-            lines.extend(entries.iter().filter_map(|entry| entry.log_line(plan.raw)));
+            let read = entries.iter().filter_map(|entry| entry.log_line());
+            lines.extend(read.filter(|line| plan.wants(line.level)));
             from = reached;
             window = WIDEST;
         }
         lines.reverse();
         Ok(lines)
-    }
-
-    /// counts lines by level over each of the buckets. up to a day a line
-    /// counts at the level it names itself, as a page shows it, but for the
-    /// rare forms that hold no word for it; over longer times that takes too
-    /// long, and a line from the journal counts at the level it was filed at
-    pub async fn log_volume(&self, query: &LogVolumeQuery) -> Result<LogVolume, Refusal> {
-        let plan = logs::plan(&self.registry, &query.lines)?;
-        let (from, step, buckets) = query.buckets()?;
-        let mut volume = LogVolume {
-            from: Ms(from),
-            step_ms: step,
-            error: vec![0; buckets],
-            warn: vec![0; buckets],
-            other: vec![0; buckets],
-        };
-        let window = format!("{}s", step / 1_000);
-        let close = step * buckets as i64 <= CLOSE_COUNT;
-        let (filed, written) = match close {
-            true => (
-                plan.count_filed("level", &window),
-                plan.count_written("word", &window),
-            ),
-            false => (
-                plan.count_filed("level, detected_level", &window),
-                Vec::new(),
-            ),
-        };
-
-        // a long time is counted a week at a time, as one query for all of it
-        // could outlast Loki's patience
-        let week = (WIDEST / MS / step).max(1) as usize;
-        for first in (0..buckets).step_by(week) {
-            let last = (first + week).min(buckets) - 1;
-            let count = |logql: String| async move {
-                let end_of = |bucket: usize| (from + step * (bucket as i64 + 1)) * MS - 1;
-                let body = self
-                    .loki
-                    .get(
-                        "query_range",
-                        &[
-                            ("query", logql),
-                            ("start", end_of(first).to_string()),
-                            ("end", end_of(last).to_string()),
-                            ("step", (step / 1_000).to_string()),
-                        ],
-                    )
-                    .await?;
-                prometheus::matrix(&body).map_err(Failure::Broken)
-            };
-            let (filed, written) = tokio::try_join!(
-                try_join_all(filed.iter().cloned().map(count)),
-                try_join_all(written.iter().cloned().map(count)),
-            )?;
-            // each point is at its bucket's end
-            let bucket = |t: i64| usize::try_from((t - from + step / 2).div_euclid(step) - 1).ok();
-            for range in filed.into_iter().flatten() {
-                let level = counted_level(&range.labels);
-                for (t, count) in range.points {
-                    let Some(at) = bucket(t).filter(|at| *at < buckets) else {
-                        continue;
-                    };
-                    *slot(&mut volume, level, at) += count.unwrap_or(0.0) as u32;
-                }
-            }
-            for range in written.into_iter().flatten() {
-                let level = counted_level(&range.labels);
-                if level > Level::Warn {
-                    continue;
-                }
-                for (t, count) in range.points {
-                    let Some(at) = bucket(t).filter(|at| *at < buckets) else {
-                        continue;
-                    };
-                    let count = count.unwrap_or(0.0) as u32;
-                    *slot(&mut volume, level, at) += count;
-                    volume.other[at] = volume.other[at].saturating_sub(count);
-                }
-            }
-        }
-        if plan.level.is_some_and(|least| least <= Level::Warn) {
-            volume.other.fill(0);
-        }
-        if plan.level == Some(Level::Error) {
-            volume.warn.fill(0);
-        }
-        Ok(volume)
     }
 
     /// the kept list, counted now when there is none yet
@@ -485,13 +410,5 @@ impl Live {
             .collect();
         sources.sort_by(|a, b| (&a.machine, b.lines, &a.unit).cmp(&(&b.machine, a.lines, &b.unit)));
         Ok(sources)
-    }
-}
-
-fn slot(volume: &mut LogVolume, level: Level, at: usize) -> &mut u32 {
-    match level {
-        Level::Error => &mut volume.error[at],
-        Level::Warn => &mut volume.warn[at],
-        Level::Info | Level::Debug => &mut volume.other[at],
     }
 }

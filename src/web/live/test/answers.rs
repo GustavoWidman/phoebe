@@ -1,14 +1,12 @@
 //! what the real fleet answered, as the web app reads it
 
-use std::collections::{BTreeMap, HashMap};
-
 use super::Recorded;
 use crate::web::{
     grid::Grid,
     live::{
         alertmanager,
-        alerts::{self, NoticeLine, Sources},
-        charts,
+        alerts::{self, NoticeLine},
+        latency,
         prometheus::{self, Labels},
     },
     wire::*,
@@ -145,10 +143,13 @@ fn a_failed_launchd_job_fails_from_when_its_alert_went_pending() {
 fn the_firing_alert_is_the_clusters_and_every_node_sees_it() {
     let recorded = Recorded::load();
     let snapshot = recorded.snapshot();
-    let [alert] = snapshot.alerts.as_slice() else {
+    // it fired, stopped for a while and fired again
+    let [alert, before] = snapshot.alerts.as_slice() else {
         panic!("{:?}", snapshot.alerts);
     };
-    assert_eq!(alert.id, AlertId::from("ae8ac1acc2b4edb0"));
+    assert!(matches!(before.state, AlertState::Resolved { at } if at < alert.starts_at));
+    assert_eq!(before.id.alert(), alert.id.alert());
+    assert_eq!(alert.id.alert(), Fingerprint::from("ae8ac1acc2b4edb0"));
     assert_eq!(alert.state, AlertState::Firing);
     assert_eq!(alert.severity, Severity::Info);
     assert_eq!(
@@ -167,53 +168,8 @@ fn an_alerts_fingerprint_is_alertmanagers() {
     let cluster = alertmanager::firing(&body, 0).unwrap();
     assert!(!cluster.is_empty());
     for alert in cluster {
-        assert_eq!(alerts::fingerprint(&alert.labels), alert.fingerprint);
+        assert_eq!(Fingerprint::of(&alert.labels), alert.fingerprint);
     }
-}
-
-#[test]
-fn a_resolved_alert_keeps_its_episode_and_who_fired_it() {
-    let recorded = Recorded::load();
-    let history = prometheus::matrix(&Recorded::file("prometheus/history.json")).unwrap();
-    let episodes = alerts::episodes(&history, recorded.history_step);
-    let (id, episode) = episodes.iter().next().unwrap();
-    // it fired, resolved for a while, and fired again: the episode is the
-    // latest stretch alone
-    let first = history[0].points[0].0;
-    assert!(episode.first - first > 3_600_000, "{episode:?}");
-
-    // were the cluster silent and the alert gone a while, it lists as
-    // resolved, seen by those that fired it
-    let later = episode.last + 3_600_000;
-    let seen = BTreeMap::from([(
-        Hostname::from("lab"),
-        alerts::Seen {
-            firing: Default::default(),
-            fired: [id.clone()].into(),
-        },
-    )]);
-    let list = alerts::list(&Sources {
-        now: later,
-        range: Recorded::DAY,
-        firing: Some(&[]),
-        episodes: &episodes,
-        step: recorded.history_step,
-        seen: &seen,
-        summaries: &HashMap::from([(id.clone(), "it failed".to_owned())]),
-    });
-    let [alert] = list.as_slice() else {
-        panic!("{list:?}");
-    };
-    assert_eq!(
-        alert.state,
-        AlertState::Resolved {
-            at: Ms(episode.last + alerts::EVALUATION)
-        }
-    );
-    assert_eq!(
-        (alert.summary.as_str(), alert.seen_by.as_slice()),
-        ("it failed", &[Hostname::from("lab")][..])
-    );
 }
 
 fn kinds(timeline: &[TimelineEntry]) -> Vec<&'static str> {
@@ -247,81 +203,34 @@ fn a_timeline_is_each_nodes_pending_firing_and_resolved_of_its_episode() {
     assert_eq!(kinds(&timeline(fired.0)), ["pending", "firing"]);
 }
 
-/// the one chart of `of` whose series answered `answers`
-fn chart(of: &Subject, metric: Metric, answers: &[Vec<prometheus::Range>], grid: &Grid) -> Chart {
+#[test]
+fn a_latency_is_its_answer_on_the_grid() {
     let registry = Recorded::load().registry;
-    let (plans, _) = charts::plans(&registry, of).unwrap();
-    let plan = plans.iter().find(|plan| plan.metric == metric).unwrap();
-    plan.chart(&registry, answers, grid).unwrap()
-}
-
-/// the grid a recorded range was asked on
-fn grid_of(ranges: &[prometheus::Range]) -> Grid {
+    let ranges = prometheus::matrix(&Recorded::file("charts/latency.json")).unwrap();
     let times: Vec<i64> = ranges[0].points.iter().map(|(at, _)| *at).collect();
-    Grid {
+    let grid = Grid {
         from: times[0],
         step: times[1] - times[0],
         points: times.len(),
-    }
-}
-
-#[test]
-fn a_chart_is_its_answer_on_the_grid() {
-    let ranges = prometheus::matrix(&Recorded::file("charts/cpu.json")).unwrap();
-    let grid = grid_of(&ranges);
-    let lab = Subject::Machine("lab".into());
-    let cpu = chart(&lab, Metric::Cpu, std::slice::from_ref(&ranges), &grid);
-    assert_eq!(cpu.lines[0].name, "cpu");
-    assert_eq!(cpu.lines[0].values.len(), grid.points);
-    assert!(
-        cpu.lines[0]
-            .values
-            .iter()
-            .all(|value| value.is_some_and(|value| (0.0..=1.0).contains(&value)))
-    );
-
-    // the fleet's has a line per machine, empty for one with no answer
-    let fleet = chart(&Subject::Fleet, Metric::Cpu, &[ranges], &grid);
-    let measured: Vec<(&str, bool)> = fleet
-        .lines
-        .iter()
-        .map(|line| (line.name.as_str(), line.values.iter().any(Option::is_some)))
-        .collect();
-    assert_eq!(measured.len(), 6);
-    assert!(measured.iter().all(|(name, any)| *any == (*name == "lab")));
-
-    let latency = prometheus::matrix(&Recorded::file("charts/latency.json")).unwrap();
-    let grid = grid_of(&latency);
-    let mail = Subject::Service(ServiceId::new("oracle-2", "mail"));
-    let latency = chart(&mail, Metric::Latency, &[latency, Vec::new()], &grid);
-    let nodes: Vec<&str> = latency
-        .lines
-        .iter()
-        .map(|line| line.name.as_str())
-        .collect();
-    assert_eq!(nodes, ["altar", "lab", "oracle-1", "oracle-2"]);
-    assert!(latency.lines.iter().all(|line| line.failing.is_empty()));
-}
-
-#[test]
-fn a_chart_with_nothing_to_show_is_left_out() {
-    let registry = Recorded::load().registry;
-    let lab = Subject::Machine("lab".into());
-    let (plans, on) = charts::plans(&registry, &lab).unwrap();
-    assert_eq!(on, r#"machine="lab""#);
-    let grid = Grid {
-        from: 0,
-        step: 15_000,
-        points: 3,
     };
-    for plan in plans {
-        let nothing = vec![Vec::new(); plan.series.len()];
-        assert_eq!(plan.chart(&registry, &nothing, &grid), None);
+    let on = |machine, name| registry.service(&ServiceId::new(machine, name)).unwrap();
+    let mail = on("oracle-2", "mail");
+    let latency = latency::build(&registry, mail, [ranges, Vec::new()], &grid);
+    let nodes: Vec<&str> = latency.nodes.iter().map(|on| on.node.0.as_str()).collect();
+    assert_eq!(nodes, ["altar", "lab", "oracle-1", "oracle-2"]);
+    for node in &latency.nodes {
+        assert_eq!(node.values.len(), grid.points);
+        assert!(node.values.iter().any(Option::is_some) && node.failing.is_empty());
     }
+
+    let unprobed = on("oracle-1", "lavalink");
+    let latency = latency::build(&registry, unprobed, Default::default(), &grid);
+    assert_eq!(latency.nodes, []);
 }
 
 #[test]
 fn a_failing_probe_is_told_apart_from_no_data() {
+    let registry = Recorded::load().registry;
     let grid = Grid {
         from: 60_000,
         step: 60_000,
@@ -334,11 +243,11 @@ fn a_failing_probe_is_told_apart_from_no_data() {
     // lab fails at minutes 3 and 4, oracle-1 at 8; minutes nothing measured
     // at all are not failures, so they make no span
     let failed = vec![prober("lab", &[3, 4]), prober("oracle-1", &[8])];
-    let mail = Subject::Service(ServiceId::new("oracle-2", "mail"));
-    let latency = chart(&mail, Metric::Latency, &[Vec::new(), failed], &grid);
+    let mail = registry.service(&ServiceId::new("oracle-2", "mail"));
+    let latency = latency::build(&registry, mail.unwrap(), [Vec::new(), failed], &grid);
     let failing = |node: &str| {
-        let line = latency.lines.iter().find(|line| line.name == node);
-        line.unwrap().failing.clone()
+        let on = latency.nodes.iter().find(|on| on.node.0 == node);
+        on.unwrap().failing.clone()
     };
     let minute = |k: i64| Ms(k * 60_000);
 
@@ -354,7 +263,7 @@ fn a_failing_probe_is_told_apart_from_no_data() {
 #[test]
 fn a_notice_line_is_found_wherever_the_logger_put_it() {
     let notice = NoticeLine {
-        alert: AlertId::from("ae8ac1acc2b4edb0"),
+        alert: Fingerprint::from("ae8ac1acc2b4edb0"),
         resolved: false,
         rule: "UnitFailed".into(),
         summary: "lavalink failed on oracle-1".into(),
