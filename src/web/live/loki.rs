@@ -215,8 +215,10 @@ impl Loki {
     }
 
     /// going backward, the lines of one stream and one moment come in the
-    /// reverse of the order they were written in. going forward they come in
-    /// no order to rely on
+    /// reverse of the order they were written in; going forward, in that order.
+    /// it takes a Loki that does not shard its queries, as the data plane's
+    /// does not. a moment that one chunk ends in and the next begins with can
+    /// still come with its two parts swapped
     pub async fn range(
         &self,
         logql: &str,
