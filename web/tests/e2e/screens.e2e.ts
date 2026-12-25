@@ -91,6 +91,15 @@ test('an alert nobody knows, a machine and a service, say so', async ({ page, fl
 	}
 });
 
+test('an alert nobody answers about is not said to be gone', async ({ page, fleet: _ }) => {
+	await page.route('**/api/alerts/*', (r) => r.fulfill({ status: 503, body: '' }));
+	await page.goto('/alerts/0123456789abcdef');
+	const title = page.getByRole('main').getByRole('heading', { level: 1 });
+	await expect(title).toHaveText('No answer about this alert');
+	await page.unroute('**/api/alerts/*');
+	await expect(title).toHaveText('This alert is not kept any more', { timeout: 20_000 });
+});
+
 test('the device screen holds the theme', async ({ page, fleet: _ }) => {
 	await page.goto('/device');
 	const theme = page.getByRole('radiogroup', { name: 'Theme' });

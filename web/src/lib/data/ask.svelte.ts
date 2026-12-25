@@ -49,6 +49,8 @@ export class Ask<T> {
 	value = $state.raw<T | null>(null);
 	/** why the last asking failed, while it is what the screen should say */
 	failed = $state.raw<string | null>(null);
+	/** it failed because there is no such thing, which asking again does not change */
+	missing = $state(false);
 	/** the answer is taking long enough to mention */
 	slow = $state(false);
 	/** `value` answers an earlier question, shown until the one asked is answered */
@@ -94,6 +96,7 @@ export class Ask<T> {
 			else if (shown && shown !== u && !like(shown, u)) show(null, null);
 			this.behind = shown !== null && shown !== u;
 			this.failed = null;
+			this.missing = false;
 
 			const ask = () => {
 				clearTimeout(retry);
@@ -114,6 +117,7 @@ export class Ask<T> {
 								show(null, null);
 								this.behind = false;
 								this.failed = e instanceof Refused ? e.message : 'No node answered';
+								this.missing = e instanceof Refused && e.status === 404;
 							}
 							if (!(e instanceof Refused) || e.status >= 500) retry = setTimeout(ask, RETRY);
 						}
