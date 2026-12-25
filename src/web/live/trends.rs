@@ -32,11 +32,11 @@ pub type Answers = BTreeMap<Named, Vec<Range>>;
 pub fn build(registry: &Registry, answers: &Answers, grid: &Grid) -> Trends {
     let values = |series: Named, on: &[(&str, &str)], unit: Unit| {
         let ranges = answers.get(&series).into_iter().flatten();
-        let range = ranges.into_iter().find(|range| {
+        let ranges = ranges.filter(|range| {
             on.iter()
                 .all(|(name, value)| range.labels.get(*name).map(String::as_str) == Some(value))
         });
-        values(range, grid, unit)
+        values(ranges, grid, unit)
     };
     Trends {
         from: Ms(grid.from),
@@ -88,12 +88,18 @@ pub fn build(registry: &Registry, answers: &Answers, grid: &Grid) -> Trends {
     }
 }
 
-/// a range's values on the grid, unset where nothing was measured
-pub fn values(range: Option<&Range>, grid: &Grid, unit: Unit) -> Vec<Option<f64>> {
+/// the values of one measure on the grid, unset where nothing was measured.
+/// it is in several ranges where a label it does not go by changed, such as
+/// the device a disk is
+pub fn values<'a>(
+    ranges: impl Iterator<Item = &'a Range>,
+    grid: &Grid,
+    unit: Unit,
+) -> Vec<Option<f64>> {
     let mut values = vec![None; grid.points];
-    for (at, value) in range.into_iter().flat_map(|range| &range.points) {
-        if let Some(index) = grid.index(*at) {
-            values[index] = value.map(|value| unit.round(value));
+    for (at, value) in ranges.flat_map(|range| &range.points) {
+        if let (Some(index), Some(value)) = (grid.index(*at), value) {
+            values[index].get_or_insert(unit.round(*value));
         }
     }
     values

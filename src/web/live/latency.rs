@@ -27,9 +27,9 @@ pub fn build(
     grid: &Grid,
 ) -> Latency {
     let from = |node: &str, ranges: &[Range], unit| {
-        let mut ranges = ranges.iter();
-        let range = ranges.find(|range| range.labels.get("prober").is_some_and(|by| by == node));
-        values(range, grid, unit)
+        let ranges = ranges.iter();
+        let ranges = ranges.filter(|range| range.labels.get("prober").is_some_and(|by| by == node));
+        values(ranges, grid, unit)
     };
     let nodes = match service.probes.is_empty() {
         true => [].iter(),

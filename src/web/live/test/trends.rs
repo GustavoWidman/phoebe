@@ -82,6 +82,27 @@ fn a_trend_is_each_answer_on_the_grid() {
     assert_eq!(up("lavalink"), Some(0.0104));
 }
 
+#[test]
+fn a_disk_goes_on_under_another_name() {
+    let on = grid(100, 105);
+    let disk = |device: &str, on: &Grid| {
+        let labels = [("machine", "altar"), ("device", device)];
+        series(&labels, on, 1_000.0).remove(0)
+    };
+    let answers = Answers::from([(
+        Named::Disk,
+        vec![
+            disk("/dev/disk1s1", &grid(100, 102)),
+            disk("/dev/disk3s1", &grid(103, 105)),
+        ],
+    )]);
+    let trends = trends::build(&Recorded::load().registry, &answers, &on);
+    let altar = Hostname::from("altar");
+    let altar = trends.machines.iter().find(|machine| machine.name == altar);
+    let expected = [0.1, 0.101, 0.102, 0.103, 0.104, 0.105].map(Some);
+    assert_eq!(altar.unwrap().disk, expected);
+}
+
 /// asks a tape for a grid, and tells which steps it had to be told
 fn ask(tape: &mut Tape<Trends>, on: &Grid) -> Vec<(i64, i64)> {
     let parts = tape.missing(on, usize::MAX);
