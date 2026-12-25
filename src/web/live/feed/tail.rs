@@ -1,7 +1,9 @@
 //! the lines that arrive, as they do. Loki ends a tail after an hour, when it
 //! restarts, and leaves lines out of one that does not keep up; each time the
-//! tail is opened again and what it missed is read from the store, so a
-//! browser sees every line once
+//! tail is opened again and the store is read from its newest line on, so a
+//! browser sees every line written since, once. older lines that a machine
+//! sends in one go after an outage, faster than Loki passes them on, are left
+//! to the pages: they are no news, and there can be any number of them
 
 use std::{
     collections::{HashSet, VecDeque},

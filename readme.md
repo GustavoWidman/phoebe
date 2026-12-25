@@ -414,7 +414,13 @@ a page of logs is loki's `query_range` over the labels the data plane sets
 darwin log file), and the tail bridges loki's tail websocket. a search that
 finds little looks back in ever longer stretches and answers after a second
 and a half with what it has and how far it got, and the app carries on from
-there as you scroll.
+there as you scroll. a time loki is too slow for is asked again in shorter
+stretches.
+
+the tail is for what's new. when loki closes it or it falls behind, phoebe opens
+it again and reads what came after its newest line, so none of those go missing.
+the hours of old lines a machine sends at once when it's back from an outage can
+be more than a tail carries. those are on the next page you load.
 
 most programs write a time and a level of their own before the message, or the
 whole line as json or logfmt, and the journal files nearly all of it at info.
