@@ -49,6 +49,8 @@ struct Loki {
     readable: usize,
     /// takes connections and answers none
     stalled: AtomicBool,
+    /// closes every connection
+    down: AtomicBool,
 }
 
 impl Loki {
@@ -81,6 +83,9 @@ impl Loki {
     async fn serve(self: Arc<Self>, mut stream: TcpStream) {
         if self.stalled.load(Ordering::SeqCst) {
             return std::future::pending().await;
+        }
+        if self.down.load(Ordering::SeqCst) {
+            return;
         }
         let mut head = [0; 4_096];
         let len = stream.peek(&mut head).await.unwrap();
@@ -133,7 +138,7 @@ impl Loki {
         let nth = self.opened.fetch_add(1, Ordering::SeqCst);
         let kind = self.tails.get(nth).copied().unwrap_or(Tail::Stays);
         let mut sent = 0;
-        loop {
+        while !self.down.load(Ordering::SeqCst) {
             let lines = self.lines.lock().unwrap().clone();
             let mut arrived = lines[sent.min(lines.len())..].to_vec();
             sent = lines.len();
@@ -169,6 +174,7 @@ fn loki(patience: i64, tails: Vec<Tail>) -> Arc<Loki> {
         opened: AtomicUsize::new(0),
         readable: usize::MAX,
         stalled: AtomicBool::new(false),
+        down: AtomicBool::new(false),
     })
 }
 
@@ -277,6 +283,22 @@ async fn a_tail_of_errors_does_not_wait_for_the_other_lines_since_the_last() {
     };
     let tail = live.tail(&query).await.unwrap();
     assert_eq!(first(tail, 1).await, ["missed"]);
+}
+
+#[tokio::test]
+async fn a_line_from_the_future_does_not_hide_those_of_an_outage() {
+    let loki = loki(i64::MAX, Vec::new());
+    let live = loki.live().await;
+    let mut tail = Box::pin(live.tail(&LogTailQuery::default()).await.unwrap());
+    loki.write(now() * MS + 40_000 * MS, "a clock 40 s ahead");
+    assert_eq!(first(&mut tail, 1).await, ["a clock 40 s ahead"]);
+
+    loki.down.store(true, Ordering::SeqCst);
+    // older than what the tail opens on when Loki is back
+    loki.write(now() * MS - 4_500 * MS, "during the outage");
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    loki.down.store(false, Ordering::SeqCst);
+    assert_eq!(first(&mut tail, 1).await, ["during the outage"]);
 }
 
 /// with no answer to wait for, time passes at once
