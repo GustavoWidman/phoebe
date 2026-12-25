@@ -143,8 +143,9 @@ word on the right where there is room for one. It holds a lane, a strip of check
 kind, the second one dashed. It names the top of its axis and nothing else; the pointer reads the
 rest. Stretches where a check failed are washed in `bad`.
 
-**Checks** (`charts/Checks`). A service's checks in at most 48 blocks: low and quiet where they
-passed, taller and in color where they did not, a thread where nothing was measured.
+**Checks** (`charts/Checks`). A service's checks in about 48 blocks on round times: low and quiet
+where they passed, taller and in color where some did not, a thread where nothing was measured. The
+last one fills up as time goes on, and no block changes color because the window moved.
 
 **Dial** (`dials/Dial`). A reading on three quarters of a turn. The thick arc is the reading, the
 hairline inside it what it covered over the window, the notch where it becomes worth a look. In
