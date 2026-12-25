@@ -4,7 +4,7 @@ use futures_util::future::try_join_all;
 
 use super::{
     Live,
-    feed::{MS, WIDEST},
+    feed::MS,
     logs::{self, Plan, counted_level},
     loki::Failure,
     now, prometheus,
@@ -21,6 +21,9 @@ const CLOSE: i64 = 900_000;
 /// a bucket still gains lines this long after it ends, from machines that
 /// send theirs late
 const LATE: i64 = 5 * 60_000;
+/// the longest time counted at once: one query for all of it could outlast
+/// Loki's patience, and what was counted before one that does stays known
+const AT_ONCE: i64 = 2 * 24 * 3_600_000;
 
 impl Live {
     /// counts lines by level over each of the buckets, asking only for those
@@ -31,7 +34,7 @@ impl Live {
         let tape = self.volumes.of((query.lines.clone(), grid.step));
         let mut tape = tape.lock().await;
         tape.forget(now() - LATE - grid.step);
-        for part in tape.missing(&grid) {
+        for part in tape.missing(&grid, (AT_ONCE / grid.step).max(1) as usize) {
             tape.learn(self.count(&plan, &part).await?);
         }
         Ok(tape.on(&grid))
@@ -75,55 +78,49 @@ impl Live {
             ),
         };
 
-        // a long time is counted a week at a time, as one query for all of it
-        // could outlast Loki's patience
-        let week = (WIDEST / MS / step).max(1) as usize;
-        for first in (0..buckets).step_by(week) {
-            let last = (first + week).min(buckets) - 1;
-            let count = |logql: String| async move {
-                let end_of = |bucket: usize| (from + step * (bucket as i64 + 1)) * MS - 1;
-                let body = self
-                    .loki
-                    .get(
-                        "query_range",
-                        &[
-                            ("query", logql),
-                            ("start", end_of(first).to_string()),
-                            ("end", end_of(last).to_string()),
-                            ("step", (step / 1_000).to_string()),
-                        ],
-                    )
-                    .await?;
-                prometheus::matrix(&body).map_err(Failure::Broken)
-            };
-            let (filed, written) = tokio::try_join!(
-                try_join_all(filed.iter().cloned().map(count)),
-                try_join_all(written.iter().cloned().map(count)),
-            )?;
-            // each point is at its bucket's end
-            let bucket = |t: i64| usize::try_from((t - from + step / 2).div_euclid(step) - 1).ok();
-            for range in filed.into_iter().flatten() {
-                let level = counted_level(&range.labels);
-                for (t, count) in range.points {
-                    let Some(at) = bucket(t).filter(|at| *at < buckets) else {
-                        continue;
-                    };
-                    *slot(&mut volume, level, at) += count.unwrap_or(0.0) as u32;
-                }
-            }
-            for range in written.into_iter().flatten() {
-                let level = counted_level(&range.labels);
-                if level > Level::Warn {
+        let count = |logql: String| async move {
+            let end_of = |bucket: usize| (from + step * (bucket as i64 + 1)) * MS - 1;
+            let body = self
+                .loki
+                .get(
+                    "query_range",
+                    &[
+                        ("query", logql),
+                        ("start", end_of(0).to_string()),
+                        ("end", end_of(buckets - 1).to_string()),
+                        ("step", (step / 1_000).to_string()),
+                    ],
+                )
+                .await?;
+            prometheus::matrix(&body).map_err(Failure::Broken)
+        };
+        let (filed, written) = tokio::try_join!(
+            try_join_all(filed.iter().cloned().map(count)),
+            try_join_all(written.iter().cloned().map(count)),
+        )?;
+        // each point is at its bucket's end
+        let bucket = |t: i64| usize::try_from((t - from + step / 2).div_euclid(step) - 1).ok();
+        for range in filed.into_iter().flatten() {
+            let level = counted_level(&range.labels);
+            for (t, count) in range.points {
+                let Some(at) = bucket(t).filter(|at| *at < buckets) else {
                     continue;
-                }
-                for (t, count) in range.points {
-                    let Some(at) = bucket(t).filter(|at| *at < buckets) else {
-                        continue;
-                    };
-                    let count = count.unwrap_or(0.0) as u32;
-                    *slot(&mut volume, level, at) += count;
-                    volume.other[at] = volume.other[at].saturating_sub(count);
-                }
+                };
+                *slot(&mut volume, level, at) += count.unwrap_or(0.0) as u32;
+            }
+        }
+        for range in written.into_iter().flatten() {
+            let level = counted_level(&range.labels);
+            if level > Level::Warn {
+                continue;
+            }
+            for (t, count) in range.points {
+                let Some(at) = bucket(t).filter(|at| *at < buckets) else {
+                    continue;
+                };
+                let count = count.unwrap_or(0.0) as u32;
+                *slot(&mut volume, level, at) += count;
+                volume.other[at] = volume.other[at].saturating_sub(count);
             }
         }
         if plan.level.is_some_and(|least| least <= Level::Warn) {

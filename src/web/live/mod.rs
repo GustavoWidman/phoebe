@@ -276,7 +276,7 @@ impl Live {
         let grid = Self::grid(window)?;
         let tape = self.trends.of(grid.step);
         let mut tape = tape.lock().await;
-        for part in tape.missing(&grid) {
+        for part in tape.missing(&grid, usize::MAX) {
             let asked = trends::SERIES.map(|series| async move {
                 let answer = self.ranges(series, "", &part).await?;
                 eyre::Ok((series, answer))

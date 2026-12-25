@@ -93,28 +93,30 @@ impl<T: Strip> Tape<T> {
     const LONGEST: usize = 720;
 
     /// what has to be asked for before [Tape::on] can answer: nothing, a
-    /// stretch on either side of what is known, or all of `grid`
-    pub fn missing(&self, grid: &Grid) -> Vec<Grid> {
-        let Some(known) = self.0.as_ref().map(T::grid) else {
-            return vec![*grid];
-        };
+    /// stretch on either side of what is known, or all of `grid`. in parts of
+    /// `most` points, each beside what is known once those before it are
+    pub fn missing(&self, grid: &Grid, most: usize) -> Vec<Grid> {
         let step = grid.step;
-        if grid.from > known.to() + step || grid.to() < known.from - step {
-            return vec![*grid];
-        }
-        let part = |from: i64, to: i64| Grid {
-            from,
-            step,
-            points: ((to - from) / step + 1) as usize,
+        let from = |from: i64, points: usize| Grid { from, step, points };
+        let later = |start: i64, points: usize| {
+            (0..points).step_by(most).map(move |done| {
+                let points = most.min(points - done);
+                from(start + done as i64 * step, points)
+            })
         };
-        let mut parts = Vec::new();
-        if grid.from < known.from {
-            parts.push(part(grid.from, known.from - step));
-        }
-        if grid.to() > known.to() {
-            parts.push(part(known.to() + step, grid.to()));
-        }
-        parts
+        let known = match self.0.as_ref().map(T::grid) {
+            Some(known) if grid.from <= known.to() + step && grid.to() >= known.from - step => {
+                known
+            }
+            _ => return later(grid.from, grid.points).collect(),
+        };
+        let before = ((known.from - grid.from) / step).max(0) as usize;
+        let after = ((grid.to() - known.to()) / step).max(0) as usize;
+        let earlier = (0..before).step_by(most).map(|done| {
+            let points = most.min(before - done);
+            from(known.from - (done + points) as i64 * step, points)
+        });
+        earlier.chain(later(known.to() + step, after)).collect()
     }
 
     /// takes in a stretch that was missing. one that does not touch what is
