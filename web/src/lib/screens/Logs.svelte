@@ -103,6 +103,7 @@
 
 	const total = $derived.by(() => {
 		const v = volume.value;
+		if (feed.slow) return 'Searching…';
 		if (volume.failed) return '';
 		if (!v || volume.behind) return v ? 'Counting…' : '';
 		const sum = [v.other, v.warn, v.error].flat().reduce((a, b) => a + b, 0);

@@ -26,6 +26,8 @@ const PAGE = 200;
 /** a list this long is cut back to its newest page while the reader is at the top of it */
 const LONG = 4000;
 const RETRY = 5000;
+/** how long a search may take before the screen says it is on */
+const SLOW = 350;
 
 export class Feed {
 	lines = $state.raw<LogLine[]>([]);
@@ -36,6 +38,8 @@ export class Feed {
 	why = $state<string | null>(null);
 	/** how far back the lines go */
 	searchedTo = $state<Ms | null>(null);
+	/** the first page takes long enough to mention */
+	slow = $state(false);
 	/** the filter `lines` answer, which trails the one asked for */
 	answers = $state.raw<Filter | null>(null);
 	/** the tail is open */
@@ -47,6 +51,7 @@ export class Feed {
 	#before: string | null = null;
 	#abort: AbortController | null = null;
 	#close: (() => void) | null = null;
+	#wait: ReturnType<typeof setTimeout> | undefined;
 	#reading = false;
 	/** older lines wanted: at least this many on the list */
 	#wanted = 0;
@@ -78,6 +83,7 @@ export class Feed {
 	private later: number;
 
 	#stop() {
+		clearTimeout(this.#wait);
 		this.#abort?.abort();
 		this.#close?.();
 		this.#close = null;
@@ -88,6 +94,8 @@ export class Feed {
 		this.#stop();
 		const abort = (this.#abort = new AbortController());
 		this.status = 'asking';
+		this.slow = false;
+		this.#wait = setTimeout(() => (this.slow = this.status === 'asking'), SLOW);
 		this.why = null;
 		// how far back the last filter's lines go says nothing of this one's
 		this.#before = null;
@@ -107,6 +115,7 @@ export class Feed {
 						f.until === null || (after && after.lines.length < this.later) ? 'none' : 'more';
 					this.held = [];
 					this.answers = f;
+					this.slow = false;
 					this.#took(page, f, abort);
 					if (tail) this.#follow(f, abort);
 				},
@@ -129,6 +138,7 @@ export class Feed {
 		if (e instanceof ParseError) console.warn(`phoebe: ${e.message}`);
 		this.why = e instanceof Refused ? e.message : 'No node answered';
 		this.status = 'failed';
+		this.slow = false;
 		if (e instanceof Refused && e.status < 500) return false;
 		setTimeout(() => abort.signal.aborted || again(), RETRY);
 		return true;
