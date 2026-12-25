@@ -557,10 +557,7 @@ async fn a_search_takes_words_phrases_and_expressions() {
 
     let (status, reason) = get(&router, "/api/logs?q=/a(b/").await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert!(
-        reason.to_string().contains("not a regular expression"),
-        "{reason}"
-    );
+    assert_eq!(reason, "/a(b/ is not a regular expression: unclosed group");
 }
 
 #[tokio::test]
