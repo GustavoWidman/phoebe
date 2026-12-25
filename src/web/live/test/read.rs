@@ -406,6 +406,9 @@ fn a_line_that_says_nothing_is_left_out() {
         Level::Info,
         "done",
     );
+    reads("\u{1b}]8;;a\u{1b}\\done", Level::Info, "done");
+    // a title that is never closed hides nothing
+    reads("\u{1b}]0;it is done", Level::Info, "]0;it is done");
 }
 
 #[test]
