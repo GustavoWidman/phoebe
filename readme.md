@@ -76,6 +76,9 @@ services.phoebe.textfileDirectories = [ "/var/lib/backup/metrics" ];
 - **`machines`** is every machine, nodes included. `address` is its tailnet
   IPv4 address, which every other machine uses to reach it. `alwaysOn = false`
   is for desktops: they show up as off, and never page for it.
+- **`minDiskFree`** is the share of a disk that has to stay free, `0.1` unless
+  set. a machine that lives at 95% full takes a lower one, `0.03` say, and
+  still pages before it runs out.
 - **`mute`** lists alerts, by name, that never fire for that machine. the
   machine is cut out of the alert's rule itself, so the alert is absent
   from pushes and from the app, its timeline included. a name phoebe has no
@@ -180,7 +183,7 @@ only shows up in the app.
 | `ServiceUnreachable` | page | at least two nodes see the same probe fail for 5 minutes (one, in a fleet of one node) |
 | `ServiceStale` | page | a registry service's heartbeat is more than `within` seconds behind, or missing from its machine, for 5 minutes |
 | `CertExpiring` | info | a probed certificate expires within 14 days |
-| `DiskAlmostFull` | page | a writable filesystem is under 10% free for 15 minutes. macos's helper volumes (Preboot, Update, VM and the like) share their container's space with the data volume, so only the data volume counts |
+| `DiskAlmostFull` | page | a writable filesystem is under 10% free, or under the machine's own `minDiskFree`, for 15 minutes. macos's helper volumes (Preboot, Update, VM and the like) share their container's space with the data volume, so only the data volume counts |
 | `DiskFillingFast` | info | a filesystem under 25% free will be full within a day, at the last 6 hours' rate |
 | `NodeUnhealthy` | page | a node's prometheus, loki, alertmanager or blackbox exporter is down for 5 minutes while its machine is up |
 | `LogsBacklog` | info | a machine's buffer for one node is over half full for 15 minutes |

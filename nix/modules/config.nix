@@ -208,7 +208,15 @@ let
 
   filesystems = ''fstype!~"tmpfs|ramfs|devtmpfs|overlay|squashfs|autofs|nullfs|devfs", mountpoint!~"/nix/store|/boot.*|/System/Volumes/(Preboot|Update|VM|xarts|iSCPreboot|Hardware|Recovery)"'';
   writable = "node_filesystem_readonly{${filesystems}} == 0";
-  free = "node_filesystem_avail_bytes{${filesystems}} / node_filesystem_size_bytes{${filesystems}}";
+  freeOf =
+    filesystems:
+    "node_filesystem_avail_bytes{${filesystems}} / node_filesystem_size_bytes{${filesystems}}";
+  # every machine's filesystems with less free than it asks for
+  almostFull = concatStringsSep " or " (
+    mapAttrsToList (
+      share: names: "${freeOf ''${filesystems}, machine=~"${oneOf names}"''} < ${share}"
+    ) (lib.groupBy (name: toString machines.${name}.minDiskFree) (attrNames machines))
+  );
 
   mutedOn = alert: attrNames (filterAttrs (_: machine: lib.elem alert machine.mute) machines);
   rule =
@@ -297,11 +305,11 @@ let
             "10m"
             "the certificate of {{ $labels.target }}, for {{ $labels.service }} on {{ $labels.machine }}, expires in {{ $value | humanizeDuration }}"
           )
-          (rule "DiskAlmostFull" "page" "(${free} < 0.10) and ${writable}" "15m"
+          (rule "DiskAlmostFull" "page" "(${almostFull}) and ${writable}" "15m"
             "{{ $labels.mountpoint }} on {{ $labels.machine }} is {{ $value | humanizePercentage }} free"
           )
           (rule "DiskFillingFast" "info"
-            "(predict_linear(node_filesystem_avail_bytes{${filesystems}}[6h], 86400) < 0) and (${free} < 0.25) and ${writable}"
+            "(predict_linear(node_filesystem_avail_bytes{${filesystems}}[6h], 86400) < 0) and (${freeOf filesystems} < 0.25) and ${writable}"
             "1h"
             "{{ $labels.mountpoint }} on {{ $labels.machine }} fills up within a day"
           )

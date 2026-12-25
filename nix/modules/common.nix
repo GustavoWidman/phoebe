@@ -37,6 +37,16 @@ let
           alone.
         '';
       };
+      minDiskFree = mkOption {
+        type = types.numbers.between 0 1;
+        default = 0.1;
+        example = 0.03;
+        description = ''
+          DiskAlmostFull fires once less than this share of one of the
+          machine's filesystems is free. A machine that runs close to full
+          takes a lower one, so the alert still tells when it runs out.
+        '';
+      };
       mute = mkOption {
         type = types.listOf (types.enum (import ./alerts.nix));
         default = [ ];
