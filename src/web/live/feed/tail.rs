@@ -97,7 +97,7 @@ impl Tail {
         for entry in entries {
             self.newest = self.newest.max(entry.ns);
             if self.sent.first(entry.id())
-                && let Some(line) = entry.log_line(self.plan.raw)
+                && let Some(line) = entry.log_line()
                 && self.plan.wants(line.level)
             {
                 lines.push(line);

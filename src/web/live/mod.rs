@@ -8,9 +8,9 @@
 
 pub mod alertmanager;
 pub mod alerts;
-pub mod charts;
 pub mod feed;
 pub mod hook;
+pub mod latency;
 pub mod logs;
 pub mod loki;
 pub mod prometheus;
@@ -19,34 +19,35 @@ pub mod read;
 pub mod registry;
 pub mod since;
 pub mod snapshot;
+pub mod tape;
 pub mod trends;
+pub mod volume;
 
 #[cfg(test)]
 mod test;
 
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
     sync::{Arc, Mutex},
     time::{Duration, Instant, SystemTime},
 };
 
 use futures_util::future::{join_all, try_join_all};
 use log::{debug, warn};
-use tokio::sync::watch;
 
 use self::{
-    alertmanager::{Alertmanager, ClusterAlert},
-    alerts::{NoticeLine, Seen, Sources},
+    alertmanager::Alertmanager,
+    alerts::NoticeLine,
     loki::{Direction, Loki},
     prometheus::Prometheus,
     promql::Named,
     registry::Registry,
     snapshot::{Answers, Memory, Tick},
+    tape::Tapes,
 };
 use super::{
     feed::Feed,
     grid::{Grid, SCRAPE},
-    query::{ChartsQuery, Refusal, Window},
+    query::{LatencyQuery, LogQuery, Range, Refusal, Window},
     wire::*,
 };
 
@@ -59,19 +60,12 @@ const PATIENT: Duration = Duration::from_secs(90);
 /// how often the background asks since when a state holds, if a tick could
 /// not tell and asking again just now did not either
 const HISTORY: Duration = Duration::from_secs(600);
-/// how often the trends are built
-const TRENDS: Duration = Duration::from_secs(300);
-/// how long a request waits for the first trends
-const FIRST_TRENDS: Duration = Duration::from_secs(10);
-/// how many charts are kept
-const CHARTS: usize = 32;
-/// how long what a store last said of the alerts stands in for an answer
-/// that did not come
-const KEEP: i64 = 60_000;
+/// how often the trends and volumes are brought up to date before a browser
+/// asks
+const TRENDS: Duration = Duration::from_secs(60);
 /// how long this node's own stores may take to answer
 const LOCAL: Duration = Duration::from_secs(10);
-/// how long another node's Prometheus may take, before it is left out of
-/// who sees an alert
+/// how long another node's Prometheus may take to tell of its alerts
 const PEER: Duration = Duration::from_secs(2);
 const DAY: i64 = 24 * 3_600_000;
 
@@ -87,16 +81,11 @@ pub struct Live {
     feed: Arc<Feed>,
     /// what the ticks know so far
     known: Mutex<Known>,
-    trends: watch::Sender<Option<Arc<Trends>>>,
-    /// the charts last asked for, latest last. a chart holds until its grid
-    /// moves on, which over a month is hours
-    charts: Mutex<Vec<(Grid, Arc<Charts>)>>,
-    /// the summary of every alert seen firing, or found in a notice line,
-    /// for when it has resolved and only its labels are left
-    summaries: Mutex<HashMap<AlertId, String>>,
-    /// the alerts whose notices were looked for, so each is only once
-    recalled: Mutex<BTreeSet<AlertId>>,
-    said: Mutex<Said>,
+    /// the trends known, by step
+    trends: Tapes<i64, Trends>,
+    /// the lines counted, by which and by step
+    volumes: Tapes<(LogQuery, i64), LogVolume>,
+    alerts: Mutex<alerts::Memory>,
     /// every unit that writes logs
     sources: feed::Kept,
 }
@@ -119,14 +108,6 @@ impl Known {
         };
         snapshot::build(&tick, &mut self.memory, alerts)
     }
-}
-
-/// what the stores last said of the alerts, and when
-#[derive(Default)]
-struct Said {
-    firing: Option<(i64, Vec<ClusterAlert>)>,
-    /// by node and by the range asked about
-    seen: BTreeMap<(Hostname, i64), (i64, Seen)>,
 }
 
 pub(crate) fn now() -> i64 {
@@ -171,11 +152,9 @@ impl Live {
             peers,
             feed: Feed::new(empty),
             known: Mutex::new(known),
-            trends: watch::Sender::new(None),
-            charts: Mutex::new(Vec::new()),
-            summaries: Mutex::new(HashMap::new()),
-            recalled: Mutex::new(BTreeSet::new()),
-            said: Mutex::new(Said::default()),
+            trends: Tapes::default(),
+            volumes: Tapes::default(),
+            alerts: Mutex::new(alerts::Memory::default()),
             sources: feed::Kept::default(),
             registry,
         })
@@ -196,6 +175,7 @@ impl Live {
                 live.tick().await;
             }
         });
+        tokio::spawn(self.clone().recall_summaries());
         tokio::spawn(self.clone().look_back());
         tokio::spawn(self.clone().follow_trends());
     }
@@ -213,11 +193,8 @@ impl Live {
             }
             None
         });
-        let (answers, alerts) = tokio::join!(join_all(asked), self.alert_list(now, DAY));
-        let alerts = alerts.unwrap_or_else(|error| {
-            warn!("the alerts stay as they were: {error:?}");
-            self.feed.snapshot().alerts.clone()
-        });
+        let (answers, ()) = tokio::join!(join_all(asked), self.learn_alerts(now));
+        let alerts = self.alerts.lock().unwrap().list(now, DAY);
 
         let mut known = self.known.lock().unwrap();
         for (series, samples) in answers.into_iter().flatten() {
@@ -265,145 +242,132 @@ impl Live {
         self.known.lock().unwrap().memory.unsure()
     }
 
+    /// keeps the trends and the logs' volume of every range a browser can
+    /// name at hand
     async fn follow_trends(self: Arc<Self>) {
-        loop {
-            match self.build_trends().await {
-                Ok(trends) => {
-                    self.trends.send_replace(Some(Arc::new(trends)));
+        let trends = async || {
+            for range in Range::ALL {
+                if let Err(refusal) = self.trends(Window::Last(range)).await {
+                    warn!("the trends stay as they were: {refusal:?}");
                 }
-                Err(error) => warn!("the trends stay as they were: {error:#}"),
             }
+        };
+        loop {
+            tokio::join!(trends(), self.count_all());
             tokio::time::sleep(TRENDS).await;
         }
     }
 
-    async fn build_trends(&self) -> eyre::Result<Trends> {
-        let now = now();
-        let grid = trends::over(now);
-        let mut answers = trends::Answers::default();
-        for series in trends::SERIES {
-            let over = series.promql(&self.registry, "", (grid.step / 1_000) as u64);
-            let going_on = series.promql(&self.registry, "", trends::going_on(now));
-            let answer = tokio::try_join!(
-                self.patient
-                    .range(&over, grid.from, grid.to(), grid.step / 1_000),
-                self.patient.query(&going_on),
-            )?;
-            answers.0.insert(series, answer);
+    /// the points of `window` that are measured: the last waits for the
+    /// scrape that ends it. one the browser named is checked against the
+    /// clock it can see
+    fn grid(window: Window) -> Result<Grid, Refusal> {
+        let settled = now() - SCRAPE;
+        match window {
+            Window::Last(_) => window.grid(settled),
+            Window::Between(from, to) => {
+                window.grid(now())?;
+                Ok(Grid::between(from.0, to.0.min(settled)))
+            }
         }
-        Ok(trends::build(&self.registry, &answers, now))
     }
 
-    pub async fn trends(&self) -> Result<Arc<Trends>, Refusal> {
-        let mut trends = self.trends.subscribe();
-        let first = trends.wait_for(Option::is_some);
-        match tokio::time::timeout(FIRST_TRENDS, first).await {
-            Ok(Ok(trends)) => Ok(trends.clone().expect("waited for")),
-            _ => Err(Refusal::Unavailable("the trends are not built yet".into())),
+    pub async fn trends(&self, window: Window) -> Result<Trends, Refusal> {
+        let grid = Self::grid(window)?;
+        let tape = self.trends.of(grid.step);
+        let mut tape = tape.lock().await;
+        for part in tape.missing(&grid) {
+            let asked = trends::SERIES.map(|series| async move {
+                let answer = self.ranges(series, "", &part).await?;
+                eyre::Ok((series, answer))
+            });
+            let answers = try_join_all(asked).await.map_err(unavailable)?;
+            let answers = answers.into_iter().collect();
+            tape.learn(trends::build(&self.registry, &answers, &part));
         }
+        Ok(tape.on(&grid))
+    }
+
+    /// `series` over every step of `grid`, narrowed by the matchers in `on`
+    async fn ranges(
+        &self,
+        series: Named,
+        on: &str,
+        grid: &Grid,
+    ) -> eyre::Result<Vec<prometheus::Range>> {
+        let step = grid.step / 1_000;
+        let promql = series.promql(&self.registry, on, step as u64);
+        self.patient
+            .range(&promql, grid.from, grid.to(), step)
+            .await
+    }
+
+    pub async fn latency(&self, query: &LatencyQuery) -> Result<Latency, Refusal> {
+        let id = &query.service;
+        let service = self
+            .registry
+            .service(id)
+            .ok_or_else(|| Refusal::Missing(format!("no service {id}")))?;
+        let grid = Self::grid(query.window)?;
+        let on = latency::matchers(id);
+        let [took, failing] = latency::SERIES.map(|series| self.ranges(series, &on, &grid));
+        let answers = tokio::try_join!(took, failing).map_err(unavailable)?;
+        Ok(latency::build(
+            &self.registry,
+            service,
+            answers.into(),
+            &grid,
+        ))
     }
 
     pub fn feed(&self) -> &Arc<Feed> {
         &self.feed
     }
 
-    /// what every node that answers in time says of the alerts that fire,
-    /// and of those that fired within `range` ms
-    async fn seen(&self, range: i64) -> BTreeMap<Hostname, Seen> {
-        let fired = Named::FiredWithin.promql(&self.registry, "", (range / 1_000) as u64);
-        let asked = self.peers.iter().map(|(node, prometheus)| {
-            let fired = fired.clone();
-            async move {
-                let (alerts, fired) = tokio::join!(prometheus.alerts(), prometheus.query(&fired));
-                match (alerts, fired) {
-                    (Ok(alerts), Ok(fired)) => Some((node, Seen::new(&alerts, &fired))),
-                    (Err(error), _) | (_, Err(error)) => {
-                        debug!("{node} did not say what it sees: {error:#}");
-                        None
-                    }
-                }
+    /// asks the cluster what fires, and each node what it fired since it was
+    /// last asked. one that does not answer is asked for all of it next time
+    async fn learn_alerts(&self, now: i64) {
+        let nodes = self.peers.iter().map(|(node, prometheus)| async move {
+            let window = self.alerts.lock().unwrap().missing(node, now);
+            let fired = Named::Fired.promql(&self.registry, "", window);
+            match prometheus.samples(&fired).await {
+                Ok(history) => self.alerts.lock().unwrap().learn(node, now, &history),
+                Err(error) => debug!("{node} did not say what it fired: {error:#}"),
             }
         });
-        let answers = join_all(asked).await;
-        let now = now();
-        let mut said = self.said.lock().unwrap();
-        for (node, seen) in answers.into_iter().flatten() {
-            said.seen.insert((node.clone(), range), (now, seen));
+        let (cluster, _) = tokio::join!(self.alertmanager.firing(now), join_all(nodes));
+        let mut alerts = self.alerts.lock().unwrap();
+        match cluster {
+            Ok(firing) => alerts.learn_cluster(now, firing),
+            Err(error) => warn!("the alertmanager did not answer: {error:#}"),
         }
-        said.seen.retain(|_, (at, _)| now - *at <= KEEP);
-        said.seen
-            .iter()
-            .filter(|((_, asked), _)| *asked == range)
-            .map(|((node, _), (_, seen))| (node.clone(), seen.clone()))
-            .collect()
     }
 
-    /// the alerts firing now, then those resolved within `range` ms
-    async fn alert_list(&self, now: i64, range: i64) -> Result<Vec<Alert>, Refusal> {
-        // the history reaches a day further back, for when what resolved
-        // within the range began
-        let span = range + DAY;
-        let step = alerts::step_within(span);
-        let history = Named::Firing.promql(&self.registry, "", 60);
-        let (firing, history, seen) = tokio::join!(
-            self.alertmanager.firing(now),
-            self.prometheus
-                .range(&history, now - span, now, step / 1_000),
-            self.seen(range),
-        );
-        let history = history.map_err(unavailable)?;
-        let firing: Option<Vec<ClusterAlert>> = {
-            let mut said = self.said.lock().unwrap();
-            match firing {
-                Ok(firing) => said.firing = Some((now, firing)),
-                Err(error) => warn!("the alertmanager did not answer: {error:#}"),
-            }
-            said.firing
-                .as_ref()
-                .filter(|(at, _)| now - at <= KEEP)
-                .map(|(_, firing)| firing.clone())
-        };
-        let episodes = alerts::episodes(&history, step);
-
-        {
-            let mut summaries = self.summaries.lock().unwrap();
-            for alert in firing.iter().flatten() {
-                if let Some(summary) = alert.annotations.get("summary") {
-                    summaries.insert(alert.fingerprint.clone(), summary.clone());
+    /// finds the summaries of alerts that were over before this phoebe saw
+    /// them fire: any node that told of one logged what it told
+    async fn recall_summaries(self: Arc<Self>) {
+        loop {
+            let to = now();
+            let since = self.alerts.lock().unwrap().unexplained(to);
+            // Loki answers for its retention at most, the latest week soonest
+            let mut to = since.map_or(i64::MIN, |_| to);
+            while let Some(since) = since.filter(|since| to > *since) {
+                let from = since.max(to - 7 * DAY);
+                let notices = self.notices(None, from, to).await;
+                let mut alerts = self.alerts.lock().unwrap();
+                for (_, at, notice) in notices {
+                    alerts.learn_summary(&notice.alert, at, notice.summary);
                 }
+                to = from;
             }
+            tokio::time::sleep(2 * TICK).await;
         }
-        let missing = {
-            let summaries = self.summaries.lock().unwrap();
-            let mut recalled = self.recalled.lock().unwrap();
-            let missing: Vec<AlertId> = episodes
-                .keys()
-                .filter(|id| !summaries.contains_key(id) && !recalled.contains(id))
-                .cloned()
-                .collect();
-            recalled.extend(missing.iter().cloned());
-            !missing.is_empty()
-        };
-        if missing {
-            self.recall_summaries(now - span, now).await;
-        }
-
-        let summaries = self.summaries.lock().unwrap().clone();
-        Ok(alerts::list(&Sources {
-            now,
-            range,
-            firing: firing.as_deref(),
-            episodes: &episodes,
-            step,
-            seen: &seen,
-            summaries: &summaries,
-        }))
     }
 
     /// every notice line logged over `[from, to]`, epoch ms, for one alert or all
     async fn notices(
         &self,
-        alert: Option<&AlertId>,
+        alert: Option<&Fingerprint>,
         from: i64,
         to: i64,
     ) -> Vec<(Hostname, i64, NoticeLine)> {
@@ -435,27 +399,15 @@ impl Live {
         notices
     }
 
-    /// summaries of alerts that resolved before this phoebe saw them fire,
-    /// from the notices any node logged of them
-    async fn recall_summaries(&self, from: i64, to: i64) {
-        let notices = self.notices(None, from, to).await;
-        let mut summaries = self.summaries.lock().unwrap();
-        for (_, _, notice) in notices {
-            summaries.entry(notice.alert).or_insert(notice.summary);
-        }
-    }
-
-    pub async fn alerts(&self, range: i64) -> Result<Vec<Alert>, Refusal> {
-        self.alert_list(now(), range).await
+    /// the alerts firing now, then those that resolved within `range` ms
+    pub fn alerts(&self, range: i64) -> Vec<Alert> {
+        self.alerts.lock().unwrap().list(now(), range)
     }
 
     pub async fn alert(&self, id: &AlertId) -> Result<AlertDetail, Refusal> {
         let now = now();
-        let alert = self
-            .alert_list(now, 7 * DAY)
-            .await?
-            .into_iter()
-            .find(|alert| alert.id == *id)
+        let alert = id
+            .find(self.alerts(alerts::REMEMBERED))
             .ok_or_else(|| Refusal::Missing(format!("no alert {id}")))?;
         let to = match alert.state {
             AlertState::Firing => now,
@@ -484,11 +436,9 @@ impl Live {
                 }
             }
         });
-        let (timelines, notices, chart) = tokio::join!(
-            join_all(nodes),
-            self.notices(Some(id), from, to),
-            self.alert_chart(&alert, to),
-        );
+        let told = id.alert();
+        let (timelines, notices) =
+            tokio::join!(join_all(nodes), self.notices(Some(&told), from, to));
         let mut timeline: Vec<TimelineEntry> = timelines.into_iter().flatten().collect();
         timeline.extend(
             notices
@@ -501,93 +451,7 @@ impl Live {
                 }),
         );
         timeline.sort_by_key(entry_at);
-        Ok(AlertDetail {
-            alert,
-            timeline,
-            chart,
-        })
-    }
-
-    /// the chart of what fired the alert, from an hour before it did
-    async fn alert_chart(&self, alert: &Alert, to: i64) -> Option<Charts> {
-        let metric = charts::chart_of_rule(&alert.rule)?;
-        let of = match metric {
-            Metric::Latency => Subject::Service(alert.service.clone()?),
-            _ => Subject::Machine(alert.machine.clone()?),
-        };
-        let from = (alert.starts_at.0 - 3_600_000).max(to - 7 * DAY);
-        let charts = self.draw(&of, Some(metric), Grid::between(from, to)).await;
-        charts
-            .inspect_err(|refusal| warn!("no chart for alert {}: {refusal:?}", alert.id))
-            .ok()
-            .filter(|charts| !charts.charts.is_empty())
-    }
-
-    pub async fn charts(&self, query: &ChartsQuery) -> Result<Arc<Charts>, Refusal> {
-        // the last point waits for the scrape that ends it. a range the
-        // browser named is checked against the clock it can see
-        let settled = now() - SCRAPE;
-        let grid = match query.window {
-            Window::Last(_) => query.window.grid(settled)?,
-            Window::Between(from, to) => {
-                query.window.grid(now())?;
-                Grid::between(from.0, to.0.min(settled))
-            }
-        };
-        {
-            let kept = self.charts.lock().unwrap();
-            let found = kept
-                .iter()
-                .find(|(on, charts)| *on == grid && charts.of == query.of);
-            if let Some((_, charts)) = found {
-                return Ok(charts.clone());
-            }
-        }
-        let charts = Arc::new(self.draw(&query.of, None, grid).await?);
-        let mut kept = self.charts.lock().unwrap();
-        if kept.len() == CHARTS {
-            kept.remove(0);
-        }
-        kept.push((grid, charts.clone()));
-        Ok(charts)
-    }
-
-    /// every chart of `of` on `grid`, or the one of `metric`
-    async fn draw(
-        &self,
-        of: &Subject,
-        metric: Option<Metric>,
-        grid: Grid,
-    ) -> Result<Charts, Refusal> {
-        let (mut plans, on) = charts::plans(&self.registry, of)?;
-        plans.retain(|plan| metric.is_none_or(|metric| plan.metric == metric));
-        let step = grid.step / 1_000;
-        let ask = |series: &Named| {
-            let promql = series.promql(&self.registry, &on, step as u64);
-            async move {
-                self.prometheus
-                    .range(&promql, grid.from, grid.to(), step)
-                    .await
-            }
-        };
-        let answers = try_join_all(
-            plans
-                .iter()
-                .map(|plan| try_join_all(plan.series.iter().map(ask))),
-        )
-        .await
-        .map_err(unavailable)?;
-        Ok(Charts {
-            of: of.clone(),
-            from: Ms(grid.from),
-            step_ms: grid.step,
-            points: grid.points as u32,
-            charts: plans
-                .iter()
-                .zip(&answers)
-                .filter_map(|(plan, answers)| plan.chart(&self.registry, answers, &grid))
-                .collect(),
-        })
+        Ok(AlertDetail { alert, timeline })
     }
 }
 

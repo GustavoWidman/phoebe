@@ -7,13 +7,13 @@ use eyre::{Result, WrapErr, bail};
 use serde::{Deserialize, Deserializer};
 
 use super::prometheus::Labels;
-use crate::web::wire::{AlertId, Ms};
+use crate::web::wire::{Fingerprint, Ms};
 
 /// an alert as the cluster holds it, from `/api/v2/alerts`
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClusterAlert {
-    pub fingerprint: AlertId,
+    pub fingerprint: Fingerprint,
     pub labels: Labels,
     #[serde(default)]
     pub annotations: BTreeMap<String, String>,
@@ -31,7 +31,7 @@ pub struct ClusterAlert {
 #[serde(rename_all = "camelCase")]
 pub struct NoticeAlert {
     pub status: NoticeStatus,
-    pub fingerprint: AlertId,
+    pub fingerprint: Fingerprint,
     pub labels: Labels,
     #[serde(default)]
     pub annotations: BTreeMap<String, String>,

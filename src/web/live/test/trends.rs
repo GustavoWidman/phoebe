@@ -1,75 +1,126 @@
-//! the last day, from made-up answers
+//! trends from made-up answers
 
 use super::Recorded;
 use crate::web::{
+    grid::Grid,
     live::{
-        prometheus::{Range, Sample},
+        prometheus::Range,
         promql::Named,
+        tape::Tape,
         trends::{self, Answers},
     },
-    wire::{Hostname, ServiceName},
+    wire::{Hostname, ServiceName, Trends},
 };
 
-const HALF_HOUR: i64 = 30 * 60_000;
+const STEP: i64 = 60_000;
 
-#[test]
-fn a_trend_is_the_buckets_that_are_over_and_the_one_going_on() {
-    let registry = Recorded::load().registry;
-    // twelve minutes into a half hour
-    let start = 1_000_000 * HALF_HOUR;
-    let now = start + 12 * 60_000;
-    assert_eq!(trends::going_on(now), 12 * 60);
-    assert_eq!(trends::going_on(start), 5 * 60, "never over nothing");
-    let ends = trends::over(now);
-    assert_eq!((ends.points, ends.to()), (47, start));
+fn grid(first: i64, last: i64) -> Grid {
+    Grid {
+        from: first * STEP,
+        step: STEP,
+        points: (last - first + 1) as usize,
+    }
+}
 
-    let labels = |labels: &[(&str, &str)]| {
-        let owned = labels.iter().map(|(k, v)| (k.to_string(), v.to_string()));
-        owned.collect::<std::collections::BTreeMap<_, _>>()
-    };
-    // up all day, but for the first bucket, which nothing measured
-    let answer = |of: &[(&str, &str)], last: f64| {
-        let range = Range {
-            labels: labels(of),
-            points: ends.times().skip(1).map(|at| (at, Some(1.0))).collect(),
-        };
-        let sample = Sample {
-            labels: labels(of),
-            value: last,
-        };
-        (vec![range], vec![sample])
-    };
-    let mut answers = Answers::default();
+/// a series that holds the number of each step of `grid`, over `scale`
+fn series(on: &[(&str, &str)], grid: &Grid, scale: f64) -> Vec<Range> {
+    let labels = on.iter().map(|(k, v)| (k.to_string(), v.to_string()));
+    let at = grid.times();
+    vec![Range {
+        labels: labels.collect(),
+        points: at
+            .map(|at| (at, Some((at / STEP) as f64 / scale)))
+            .collect(),
+    }]
+}
+
+fn build(on: &Grid) -> Trends {
     let mail = [("service", "mail"), ("machine", "oracle-2")];
     let lavalink = [("name", "lavalink.service"), ("machine", "oracle-1")];
-    answers
-        .0
-        .insert(Named::UpShare, answer(&[("machine", "lab")], 0.5));
-    answers
-        .0
-        .insert(Named::ProbeShare, answer(&mail, 0.123_456));
-    answers.0.insert(Named::UnitShare, answer(&lavalink, 0.25));
+    let answers = Answers::from([
+        (Named::Load, series(&[("machine", "lab")], on, 1.0)),
+        (Named::ProbeShare, series(&mail, on, 1_000.0)),
+        (Named::UnitShare, series(&lavalink, on, 10_000.0)),
+    ]);
+    trends::build(&Recorded::load().registry, &answers, on)
+}
 
-    let trends = trends::build(&registry, &answers, now);
-    assert_eq!(trends.from.0, start - 47 * HALF_HOUR);
-    let lab = trends
-        .machines
+fn load(trends: &Trends) -> Vec<f64> {
+    let lab = Hostname::from("lab");
+    let lab = trends.machines.iter().find(|machine| machine.name == lab);
+    lab.unwrap()
+        .load
         .iter()
-        .find(|machine| machine.name == Hostname::from("lab"))
-        .unwrap();
-    assert_eq!(lab.up.len(), 48);
-    assert_eq!(
-        (lab.up[0], lab.up[1], lab.up[47]),
-        (None, Some(1.0), Some(0.5))
-    );
-    assert_eq!(lab.cpu, vec![None; 48], "not measured is not zero");
+        .map(|value| value.unwrap())
+        .collect()
+}
+
+#[test]
+fn a_trend_is_each_answer_on_the_grid() {
+    let trends = build(&grid(100, 104));
+    assert_eq!((trends.from.0, trends.points), (100 * STEP, 5));
+    assert_eq!(load(&trends), [100.0, 101.0, 102.0, 103.0, 104.0]);
+    let altar = &trends.machines[0];
+    assert_eq!(altar.cpu, vec![None; 5], "not measured is not zero");
 
     let up = |name: &str| {
         let name = ServiceName::from(name);
         let mut services = trends.services.iter();
-        services.find(|service| service.name == name).unwrap().up[47]
+        services.find(|service| service.name == name).unwrap().up[4]
     };
-    assert_eq!(up("mail"), Some(0.1235));
+    assert_eq!(up("mail"), Some(0.104));
     // without probes, its unit speaks for it
-    assert_eq!(up("lavalink"), Some(0.25));
+    assert_eq!(up("lavalink"), Some(0.0104));
+}
+
+/// asks a tape for a grid, and tells which steps it had to be told
+fn ask(tape: &mut Tape<Trends>, on: &Grid) -> Vec<(i64, i64)> {
+    let parts = tape.missing(on);
+    for part in &parts {
+        tape.learn(build(part));
+    }
+    assert_eq!(tape.on(on), build(on));
+    let steps = parts
+        .iter()
+        .map(|part| (part.from / STEP, part.to() / STEP));
+    steps.collect()
+}
+
+#[test]
+fn a_tape_is_only_told_what_it_does_not_know() {
+    let mut tape = Tape::default();
+    assert_eq!(ask(&mut tape, &grid(100, 200)), [(100, 200)]);
+    assert_eq!(ask(&mut tape, &grid(100, 200)), []);
+    // time goes on, and the window moves back and out
+    assert_eq!(ask(&mut tape, &grid(102, 202)), [(201, 202)]);
+    assert_eq!(ask(&mut tape, &grid(50, 150)), [(50, 99)]);
+    assert_eq!(ask(&mut tape, &grid(40, 210)), [(40, 49), (203, 210)]);
+    // right beside what is known, and away from it
+    assert_eq!(ask(&mut tape, &grid(211, 220)), [(211, 220)]);
+    assert_eq!(ask(&mut tape, &grid(40, 220)), []);
+    assert_eq!(ask(&mut tape, &grid(500, 600)), [(500, 600)]);
+    assert_eq!(ask(&mut tape, &grid(100, 200)), [(100, 200)]);
+}
+
+#[test]
+fn a_tape_forgets_what_the_window_left_behind() {
+    let mut tape = Tape::default();
+    ask(&mut tape, &grid(0, 239));
+    for first in (0..=600).step_by(100) {
+        ask(&mut tape, &grid(first, first + 239));
+    }
+    assert_eq!(tape.missing(&grid(600, 839)), []);
+    assert_eq!(tape.missing(&grid(0, 239)).len(), 1);
+}
+
+#[test]
+fn a_tape_forgets_what_can_still_change() {
+    let mut tape = Tape::default();
+    ask(&mut tape, &grid(100, 200));
+    tape.forget(200 * STEP + 1);
+    assert_eq!(tape.missing(&grid(100, 200)), []);
+    tape.forget(199 * STEP);
+    assert_eq!(ask(&mut tape, &grid(100, 201)), [(199, 201)]);
+    tape.forget(50 * STEP);
+    assert_eq!(ask(&mut tape, &grid(100, 201)), [(100, 201)]);
 }

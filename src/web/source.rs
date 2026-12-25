@@ -10,10 +10,11 @@ use super::{
     fixture::Fixture,
     live::Live,
     query::{
-        AlertsQuery, ChartsQuery, LogAroundQuery, LogPageQuery, LogTailQuery, LogVolumeQuery, Refusal,
+        AlertsQuery, LatencyQuery, LogAroundQuery, LogPageQuery, LogTailQuery, LogVolumeQuery,
+        Refusal, Window,
     },
     wire::{
-        Alert, AlertDetail, AlertId, Charts, LogContext, LogEvent, LogPage, LogSource, LogVolume,
+        Alert, AlertDetail, AlertId, Latency, LogContext, LogEvent, LogPage, LogSource, LogVolume,
         Trends,
     },
 };
@@ -33,17 +34,17 @@ impl Source {
         }
     }
 
-    pub async fn trends(&self) -> Result<Arc<Trends>, Refusal> {
+    pub async fn trends(&self, window: Window) -> Result<Trends, Refusal> {
         match self {
-            Self::Fixture(fixture) => Ok(Arc::new(fixture.trends())),
-            Self::Live(live) => live.trends().await,
+            Self::Fixture(fixture) => fixture.trends(window),
+            Self::Live(live) => live.trends(window).await,
         }
     }
 
-    pub async fn charts(&self, query: &ChartsQuery) -> Result<Arc<Charts>, Refusal> {
+    pub async fn latency(&self, query: &LatencyQuery) -> Result<Latency, Refusal> {
         match self {
-            Self::Fixture(fixture) => fixture.charts(query).map(Arc::new),
-            Self::Live(live) => live.charts(query).await,
+            Self::Fixture(fixture) => fixture.latency(query),
+            Self::Live(live) => live.latency(query).await,
         }
     }
 
@@ -85,10 +86,10 @@ impl Source {
         }
     }
 
-    pub async fn alerts(&self, query: AlertsQuery) -> Result<Vec<Alert>, Refusal> {
+    pub fn alerts(&self, query: AlertsQuery) -> Vec<Alert> {
         match self {
-            Self::Fixture(fixture) => Ok(fixture.alerts(query.range.ms())),
-            Self::Live(live) => live.alerts(query.range.ms()).await,
+            Self::Fixture(fixture) => fixture.alerts(query.range.ms()),
+            Self::Live(live) => live.alerts(query.range.ms()),
         }
     }
 

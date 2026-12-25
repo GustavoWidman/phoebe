@@ -13,7 +13,7 @@ use super::{
 };
 use crate::web::{
     query::{LogQuery, Pattern, Pick, Refusal, Search},
-    wire::{AlertId, Hostname, Level, Os, ServiceId, ServiceName},
+    wire::{Fingerprint, Hostname, Level, Os, ServiceId, ServiceName},
 };
 
 /// phoebe web's own lines, where each platform's module sends them
@@ -51,7 +51,6 @@ pub struct Plan {
     filters: String,
     /// the least severe level wanted
     pub level: Option<Level>,
-    pub raw: bool,
     /// whether it asks for units by name and for nothing in their lines, so
     /// that there is little to read however long the time
     pub narrow: bool,
@@ -64,46 +63,11 @@ pub fn plan(registry: &Registry, query: &LogQuery) -> Result<Plan, Refusal> {
             return Err(Refusal::Missing(format!("no machine {name}")));
         }
     }
-    let mut machine = query.machine.clone();
-    let mut unit = query.unit.clone();
-    let mut filters = String::new();
-    if let Some(id) = &query.service {
-        let service = registry
-            .service(id)
-            .ok_or_else(|| Refusal::Missing(format!("no service {id}")))?;
-        if !machine.admits(&id.machine.0) {
-            return Err(Refusal::Invalid(format!(
-                "{id} does not run on the machine asked for"
-            )));
-        }
-        match own_units(id, service) {
-            Some(_) if !query.unit.only.is_empty() => {
-                return Err(Refusal::Invalid(
-                    "give a unit or a service, not both".into(),
-                ));
-            }
-            Some(own) => {
-                machine = Pick::one(&id.machine.0);
-                unit.only = own;
-            }
-            None => {
-                let hosts: Vec<String> = service
-                    .probes
-                    .iter()
-                    .map(|probe| escape_regex(probe.host()))
-                    .collect();
-                filters += &format!(" |~ {}", quote(&format!("(?i)({})", hosts.join("|"))));
-            }
-        }
-    }
-    let narrow = !unit.only.is_empty() && query.q.0.is_empty();
-    filters += &holding(&query.q);
     Ok(Plan {
-        selectors: selectors(registry, &machine, &unit),
-        filters,
+        selectors: selectors(registry, &query.machine, &query.unit),
+        filters: holding(&query.q),
         level: query.level,
-        raw: query.raw,
-        narrow,
+        narrow: !query.unit.only.is_empty() && query.q.0.is_empty(),
     })
 }
 
@@ -342,7 +306,7 @@ pub fn service_of(registry: &Registry, machine: &Hostname, unit: &str) -> Option
 
 /// the LogQL of phoebe's own notice lines on every node, one per platform
 /// the nodes run, for one alert or all of them
-pub fn notices(registry: &Registry, alert: Option<&AlertId>) -> Vec<String> {
+pub fn notices(registry: &Registry, alert: Option<&Fingerprint>) -> Vec<String> {
     let filter = match alert {
         Some(id) => format!("{}{{\"alert\":\"{id}\"", NoticeLine::MARK),
         None => format!("{}{{\"alert\":", NoticeLine::MARK),

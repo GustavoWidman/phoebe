@@ -95,8 +95,8 @@ impl Reader {
 
 const SIGNED: [&str; 8] = [
     "/api/stream",
-    "/api/trends",
-    "/api/charts?of=machine:lab&range=1h",
+    "/api/trends?range=1h",
+    "/api/latency?service=oracle-2/mail&range=1h",
     "/api/logs?machine=lab",
     "/api/logs/tail?machine=lab",
     "/api/alerts",

@@ -21,7 +21,7 @@ use tokio_tungstenite::tungstenite::Message;
 use super::Recorded;
 use crate::web::{
     live::{Live, now},
-    query::{LogAroundQuery, LogPageQuery, LogQuery, LogTailQuery, Refusal},
+    query::{LogAroundQuery, LogPageQuery, LogQuery, LogTailQuery, Order, Refusal},
     wire::{LogEvent, LogLine, LogPage, Ms},
 };
 
@@ -164,6 +164,7 @@ async fn page(live: &Live, limit: usize, before: Option<String>) -> LogPage {
         from: None,
         to: None,
         before,
+        order: Order::Newest,
         limit,
     })
     .await
@@ -314,6 +315,7 @@ async fn a_time_loki_gives_up_on_is_split() {
             from: None,
             to: None,
             before: None,
+            order: Order::Newest,
             limit: 5,
         })
         .await;
@@ -343,7 +345,6 @@ async fn a_line_is_shown_among_those_around_it() {
         machine: "lab".into(),
         unit: "a.service".into(),
         n: 3,
-        raw: false,
     };
     let context = live.logs_around(&around(line.id.clone())).await.unwrap();
     assert_eq!(texts(&context.newer), ["line 43", "line 42", "line 41"]);

@@ -9,7 +9,7 @@ use serde::{Deserialize, Deserializer, de::Error};
 
 use super::{
     grid::Grid,
-    wire::{Hostname, Level, Ms, ServiceId, Subject},
+    wire::{Hostname, Level, Ms, ServiceId},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -27,6 +27,14 @@ pub enum Range {
 }
 
 impl Range {
+    pub const ALL: [Self; 5] = [
+        Self::Day,
+        Self::Hour,
+        Self::SixHours,
+        Self::Week,
+        Self::Month,
+    ];
+
     pub fn ms(self) -> i64 {
         const HOUR: i64 = 3_600_000;
         match self {
@@ -39,17 +47,10 @@ impl Range {
     }
 }
 
-/// `GET /api/charts?of=fleet|machine:<name>|service:<machine>/<name>` with
-/// `&range=`, or `&from=&to=` in epoch milliseconds
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(try_from = "ChartsParams")]
-pub struct ChartsQuery {
-    pub of: Subject,
-    pub window: Window,
-}
-
-/// the stretch of time a chart covers
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// `GET /api/trends` over the last `range=`, or from `from=` to `to=`, both
+/// in epoch milliseconds
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "Span")]
 pub enum Window {
     /// the last this long
     Last(Range),
@@ -57,28 +58,33 @@ pub enum Window {
 }
 
 #[derive(Deserialize)]
-struct ChartsParams {
-    #[serde(deserialize_with = "subject")]
-    of: Subject,
+struct Span {
     range: Option<Range>,
+    #[serde(default, deserialize_with = "moment")]
     from: Option<Ms>,
+    #[serde(default, deserialize_with = "moment")]
     to: Option<Ms>,
 }
 
-impl TryFrom<ChartsParams> for ChartsQuery {
+impl TryFrom<Span> for Window {
     type Error = &'static str;
 
-    fn try_from(params: ChartsParams) -> Result<Self, Self::Error> {
-        let window = match (params.range, params.from, params.to) {
-            (Some(range), None, None) => Window::Last(range),
-            (None, Some(from), Some(to)) => Window::Between(from, to),
-            _ => return Err("give either `range`, or both `from` and `to`"),
-        };
-        Ok(Self {
-            of: params.of,
-            window,
-        })
+    fn try_from(span: Span) -> Result<Self, Self::Error> {
+        match (span.range, span.from, span.to) {
+            (Some(range), None, None) => Ok(Self::Last(range)),
+            (None, Some(from), Some(to)) => Ok(Self::Between(from, to)),
+            _ => Err("give either `range`, or both `from` and `to`"),
+        }
     }
+}
+
+/// `GET /api/latency?service=<machine>/<name>` over a [Window]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct LatencyQuery {
+    #[serde(deserialize_with = "service")]
+    pub service: ServiceId,
+    #[serde(flatten)]
+    pub window: Window,
 }
 
 impl Window {
@@ -106,28 +112,9 @@ impl Window {
     }
 }
 
-fn subject<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Subject, D::Error> {
-    let of = String::deserialize(deserializer)?;
-    match of.split_once(':') {
-        None if of == "fleet" => Ok(Subject::Fleet),
-        Some(("machine", name)) => Ok(Subject::Machine(Hostname::from(name))),
-        Some(("service", path)) => ServiceId::parse(path).map(Subject::Service).ok_or_else(|| {
-            D::Error::custom(format!(
-                "`of` names a service as service:<machine>/<name>, not {of}"
-            ))
-        }),
-        _ => Err(D::Error::custom(format!(
-            "`of` is fleet, machine:<name> or service:<machine>/<name>, not {of}"
-        ))),
-    }
-}
-
-fn service<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<ServiceId>, D::Error> {
-    let Some(path) = Option::<String>::deserialize(deserializer)? else {
-        return Ok(None);
-    };
+fn service<'de, D: Deserializer<'de>>(deserializer: D) -> Result<ServiceId, D::Error> {
+    let path = String::deserialize(deserializer)?;
     ServiceId::parse(&path)
-        .map(Some)
         .ok_or_else(|| D::Error::custom(format!("`service` is <machine>/<name>, not {path}")))
 }
 
@@ -276,17 +263,19 @@ pub struct LogQuery {
     /// units as lines name them. a launchd label stands for the log file
     /// named after it
     pub unit: Pick,
-    /// `<machine>/<name>`: lines its unit wrote on its machine; for a
-    /// service with no unit, lines that name one of its probes' hosts
-    #[serde(deserialize_with = "service")]
-    pub service: Option<ServiceId>,
     /// the least severe level wanted
     pub level: Option<Level>,
     /// found in a line as it was written
     pub q: Search,
-    /// `raw=1`: each line's text as it was written, but for terminal codes
-    #[serde(deserialize_with = "flag")]
-    pub raw: bool,
+}
+
+/// which end of the time asked about a page of lines is from
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Order {
+    #[default]
+    Newest,
+    Oldest,
 }
 
 /// `GET /api/logs`: a page of lines, the newest first
@@ -301,6 +290,9 @@ pub struct LogPageQuery {
     pub to: Option<Ms>,
     /// the `before` of the previous page
     pub before: Option<String>,
+    /// with `oldest`, the first lines from `from` on
+    #[serde(default)]
+    pub order: Order,
     #[serde(default = "LogPageQuery::default_limit", deserialize_with = "number")]
     pub limit: usize,
 }
@@ -320,14 +312,6 @@ fn moment<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Ms>, D::E
         .filter(|ms| (0..i64::MAX / 1_000_000).contains(ms))
         .map(|ms| Some(Ms(ms)))
         .ok_or_else(|| D::Error::custom(format!("a moment is milliseconds since 1970, not {text}")))
-}
-
-fn flag<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
-    match String::deserialize(deserializer)?.as_str() {
-        "1" | "true" => Ok(true),
-        "" | "0" | "false" => Ok(false),
-        other => Err(D::Error::custom(format!("`raw` is 1 or 0, not {other}"))),
-    }
 }
 
 impl LogPageQuery {
@@ -357,8 +341,6 @@ pub struct LogAroundQuery {
     /// how many lines each way
     #[serde(default = "LogAroundQuery::default_n")]
     pub n: usize,
-    #[serde(default, deserialize_with = "flag")]
-    pub raw: bool,
 }
 
 impl LogAroundQuery {
@@ -369,30 +351,28 @@ impl LogAroundQuery {
     }
 }
 
-/// `GET /api/logs/volume`: how many lines there are over time
+/// `GET /api/logs/volume`: how many lines there are over a [Window]
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct LogVolumeQuery {
     #[serde(flatten)]
     pub lines: LogQuery,
-    #[serde(deserialize_with = "moment")]
-    pub from: Option<Ms>,
-    #[serde(deserialize_with = "moment")]
-    pub to: Option<Ms>,
+    #[serde(flatten)]
+    pub window: Window,
 }
 
 impl LogVolumeQuery {
     /// the longest time it counts over: what the log store keeps
     const LONGEST: i64 = 30 * 24 * 3_600_000;
 
-    /// the first bucket's start, the length of each, and how many there are:
-    /// 120 at most, on round times
-    pub fn buckets(&self) -> Result<(i64, i64, usize), Refusal> {
+    /// where each bucket up to `now` starts: 120 at most, on round times
+    pub fn buckets(&self, now: i64) -> Result<Grid, Refusal> {
         const STEPS: [i64; 18] = [
             1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1_800, 3_600, 7_200, 10_800, 21_600,
             43_200, 86_400,
         ];
-        let (Some(from), Some(to)) = (self.from, self.to) else {
-            return Err(Refusal::Invalid("`from` and `to` are both needed".into()));
+        let (from, to) = match self.window {
+            Window::Last(range) => (Ms(now - range.ms()), Ms(now)),
+            Window::Between(from, to) => (from, to),
         };
         let span = to.0 - from.0;
         if span <= 0 {
@@ -407,7 +387,11 @@ impl LogVolumeQuery {
             .find(|step| span <= step * 119)
             .unwrap_or(86_400_000);
         let start = from.0.div_euclid(step) * step;
-        Ok((start, step, ((to.0 - start + step - 1) / step) as usize))
+        Ok(Grid {
+            from: start,
+            step,
+            points: ((to.0 - start + step - 1) / step) as usize,
+        })
     }
 }
 

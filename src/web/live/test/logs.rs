@@ -16,7 +16,7 @@ use crate::web::{
 #[test]
 fn a_line_of_the_stores_own_is_its_message() {
     let entries = loki::streams(&Recorded::file("loki/journal.json")).unwrap();
-    let lines: Vec<LogLine> = entries.iter().filter_map(|e| e.log_line(false)).collect();
+    let lines: Vec<LogLine> = entries.iter().filter_map(|e| e.log_line()).collect();
     assert!(!lines.is_empty());
     for line in &lines {
         assert_eq!(
@@ -34,15 +34,10 @@ fn a_darwin_line_is_its_file_without_its_colors() {
     let entries = loki::streams(&Recorded::file("loki/files.json")).unwrap();
     assert!(!entries.is_empty());
     for entry in &entries {
-        let (line, raw) = (
-            entry.log_line(false).unwrap(),
-            entry.log_line(true).unwrap(),
-        );
+        let line = entry.log_line().unwrap();
         assert_eq!(line.unit, "/var/log/coeusd.log");
         assert!(!line.text.contains('\u{1b}'), "{:?}", line.text);
         assert!(!line.text.contains(" INFO "), "{:?}", line.text);
-        assert!(!raw.text.contains('\u{1b}') && raw.text.ends_with(&line.text));
-        assert_eq!(raw.id, line.id);
     }
 }
 
@@ -82,13 +77,6 @@ fn plan(query: &LogQuery) -> Result<Plan, Refusal> {
 
 fn lines(query: LogQuery) -> Vec<String> {
     plan(&query).unwrap().lines()
-}
-
-fn on_service(path: &str) -> LogQuery {
-    LogQuery {
-        service: ServiceId::parse(path),
-        ..LogQuery::default()
-    }
 }
 
 #[test]
@@ -132,30 +120,7 @@ fn machines_and_units_are_label_matchers() {
 }
 
 #[test]
-fn a_service_is_its_unit_or_the_hosts_it_answers_at() {
-    assert_eq!(
-        lines(on_service("oracle-1/heimdall")),
-        [r#"{machine="oracle-1", unit="heimdall.service"}"#]
-    );
-    assert_eq!(
-        lines(on_service("oracle-2/tailscale-proxy")),
-        [r#"{machine=~".+"} |~ "(?i)(tailscale\\.r3dlust\\.com)""#]
-    );
-    let elsewhere = LogQuery {
-        machine: Pick::parse("lab"),
-        ..on_service("oracle-1/heimdall")
-    };
-    assert!(matches!(plan(&elsewhere), Err(Refusal::Invalid(_))));
-    let both = LogQuery {
-        unit: Pick::parse("a.service"),
-        ..on_service("oracle-1/heimdall")
-    };
-    assert!(matches!(plan(&both), Err(Refusal::Invalid(_))));
-    // heimdall runs on oracle-1 alone
-    assert!(matches!(
-        plan(&on_service("oracle-2/heimdall")),
-        Err(Refusal::Missing(_))
-    ));
+fn a_machine_the_fleet_has_not_is_refused() {
     let nowhere = LogQuery {
         machine: Pick::parse("!nowhere"),
         ..LogQuery::default()
@@ -216,7 +181,7 @@ fn a_level_is_the_journals_or_the_lines_own() {
 #[test]
 fn phoebes_notices_are_found_by_alert() {
     assert_eq!(
-        logs::notices(&Recorded::load().registry, Some(&AlertId::from("ab"))),
+        logs::notices(&Recorded::load().registry, Some(&Fingerprint::from("ab"))),
         [
             r#"{unit="phoebe-web.service"} |= "notice {\"alert\":\"ab\"""#,
             r#"{file="/var/log/phoebe-web.log"} |= "notice {\"alert\":\"ab\"""#,

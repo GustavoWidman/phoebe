@@ -31,7 +31,10 @@ use tower_http::{
 use super::{
     feed::Frame,
     push::Push,
-    query::{AlertsQuery, ChartsQuery, LogAroundQuery, LogPageQuery, LogTailQuery, LogVolumeQuery},
+    query::{
+        AlertsQuery, LatencyQuery, LogAroundQuery, LogPageQuery, LogTailQuery, LogVolumeQuery,
+        Window,
+    },
     session::Sessions,
     source::Source,
     wire::{AlertId, Hello, LogEvent, Ms, SCHEMA, StreamEvent},
@@ -85,7 +88,7 @@ pub fn router(source: Source, settings: Settings) -> Router {
         .route("/hello", get(hello))
         .route("/stream", get(stream))
         .route("/trends", get(trends))
-        .route("/charts", get(charts))
+        .route("/latency", get(latency))
         .route("/logs", get(logs))
         .route("/logs/tail", get(tail))
         .route("/logs/around", get(logs_around))
@@ -305,22 +308,16 @@ async fn stream(signed: Signed, State(app): State<Shared>) -> Response {
     ))
 }
 
-async fn trends(_: Signed, State(app): State<Shared>) -> Response {
-    let trends = app.source.trends().await;
-    trends
-        .map(|trends| Json(&*trends).into_response())
-        .into_response()
+async fn trends(_: Signed, State(app): State<Shared>, Query(window): Query<Window>) -> Response {
+    app.source.trends(window).await.map(Json).into_response()
 }
 
-async fn charts(
+async fn latency(
     _: Signed,
     State(app): State<Shared>,
-    Query(query): Query<ChartsQuery>,
+    Query(query): Query<LatencyQuery>,
 ) -> Response {
-    let charts = app.source.charts(&query).await;
-    charts
-        .map(|charts| Json(&*charts).into_response())
-        .into_response()
+    app.source.latency(&query).await.map(Json).into_response()
 }
 
 async fn logs(_: Signed, State(app): State<Shared>, Query(query): Query<LogPageQuery>) -> Response {
@@ -378,7 +375,7 @@ async fn alerts(
     State(app): State<Shared>,
     Query(query): Query<AlertsQuery>,
 ) -> Response {
-    app.source.alerts(query).await.map(Json).into_response()
+    Json(app.source.alerts(query)).into_response()
 }
 
 async fn alert(_: Signed, State(app): State<Shared>, Segments(id): Segments<String>) -> Response {

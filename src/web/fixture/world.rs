@@ -4,14 +4,11 @@ use std::collections::BTreeMap;
 
 use super::{
     fleet::{self, MACHINES, MachineSpec, NODES, SERVED_BY, SERVICES, ServiceSpec},
-    story::{
-        self, DAY, HISTORY, INCIDENTS, Incident, MINUTE, Presence, STEP, cert_expiry, latency,
-        presence, reach,
-    },
+    story::{self, DAY, INCIDENTS, Incident, Metric, Presence, STEP, cert_expiry, presence, reach},
 };
 use crate::web::{
-    grid::{Buckets, Grid, Unit, median},
-    query::{ChartsQuery, Refusal},
+    grid::{Grid, Unit, median},
+    query::Refusal,
     wire::*,
 };
 
@@ -253,7 +250,7 @@ fn alert(incident: &Incident, at: i64) -> Alert {
     }
 
     Alert {
-        id: fingerprint(&labels),
+        id: AlertId::new(&Fingerprint::of(&labels), Ms(incident.starts_at())),
         rule: incident.rule.into(),
         severity: incident.severity,
         state: match resolved {
@@ -270,18 +267,6 @@ fn alert(incident: &Incident, at: i64) -> Alert {
         seen_by,
         labels,
     }
-}
-
-/// an alert's identity, from its labels alone, as alertmanager's is
-fn fingerprint(labels: &BTreeMap<String, String>) -> AlertId {
-    // FNV-1a over the sorted labels
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for (key, value) in labels {
-        for byte in key.bytes().chain([0xff]).chain(value.bytes()).chain([0xff]) {
-            hash = (hash ^ byte as u64).wrapping_mul(0x0100_0000_01b3);
-        }
-    }
-    AlertId(format!("{hash:016x}"))
 }
 
 /// alerts that fired within `range` before `at`, or still fire, newest first
@@ -301,10 +286,12 @@ pub fn alerts(range: i64, at: i64) -> Vec<Alert> {
 }
 
 pub fn alert_detail(id: &AlertId, at: i64) -> Result<AlertDetail, Refusal> {
-    let (incident, alert) = visible(at)
-        .map(|incident| (incident, alert(incident, at)))
-        .find(|(_, alert)| alert.id == *id)
+    let alert = id
+        .find(visible(at).map(|incident| alert(incident, at)).collect())
         .ok_or_else(|| Refusal::Missing(format!("no alert {id}")))?;
+    let incident = visible(at)
+        .find(|incident| self::alert(incident, at).id == alert.id)
+        .expect("an alert is made of its incident");
 
     let mut timeline: Vec<TimelineEntry> = Vec::new();
     for seen in incident.seen() {
@@ -342,27 +329,7 @@ pub fn alert_detail(id: &AlertId, at: i64) -> Result<AlertDetail, Refusal> {
     timeline.retain(|entry| entry_at(entry) <= at);
     timeline.sort_by_key(entry_at);
 
-    let chart = incident.chart.map(|metric| {
-        let machine = incident.machine.unwrap_or_default();
-        let of = match metric {
-            Metric::Latency => Subject::Service(ServiceId::new(
-                machine,
-                incident.service.unwrap_or_default(),
-            )),
-            _ => Subject::Machine(Hostname::from(machine)),
-        };
-        let to = incident
-            .resolved_at()
-            .map_or(at, |resolved| at.min(resolved + story::HOUR));
-        let from = (incident.starts_at() - story::HOUR).max(to - HISTORY);
-        draw(&of, Some(metric), Grid::between(from, to))
-    });
-
-    Ok(AlertDetail {
-        alert,
-        timeline,
-        chart: chart.transpose()?,
-    })
+    Ok(AlertDetail { alert, timeline })
 }
 
 fn entry_at(entry: &TimelineEntry) -> i64 {
@@ -374,108 +341,26 @@ fn entry_at(entry: &TimelineEntry) -> i64 {
     }
 }
 
-const MACHINE: [(Metric, &[&str]); 8] = [
-    (Metric::Cpu, &["cpu"]),
-    (Metric::Mem, &["mem"]),
-    (Metric::Swap, &["swap"]),
-    (Metric::Disk, &["disk"]),
-    (Metric::Load, &["load"]),
-    (Metric::Net, &["rx", "tx"]),
-    (Metric::Io, &["read", "write"]),
-    (Metric::Temp, &["temp"]),
-];
-
-const FLEET: [Metric; 5] = [
-    Metric::Cpu,
-    Metric::Mem,
-    Metric::Disk,
-    Metric::Load,
-    Metric::Net,
-];
-
-pub fn charts(query: &ChartsQuery, at: i64) -> Result<Charts, Refusal> {
-    draw(&query.of, None, query.window.grid(at)?)
-}
-
-/// every chart of `of` on `grid`, or the one of `metric`
-fn draw(of: &Subject, metric: Option<Metric>, grid: Grid) -> Result<Charts, Refusal> {
-    let line = |name: &str, value: &dyn Fn(i64) -> Option<f64>| Line {
-        name: name.into(),
-        values: grid.times().map(value).collect(),
-        failing: Vec::new(),
-    };
-    let mut charts: Vec<Chart> = match of {
-        Subject::Fleet => FLEET
-            .into_iter()
-            .map(|metric| Chart {
-                metric,
-                lines: MACHINES
-                    .iter()
-                    .map(|spec| line(spec.name, &|t| total(spec, metric, t)))
-                    .collect(),
-            })
-            .collect(),
-        Subject::Machine(name) => {
-            let spec = fleet::machine(&name.0)
-                .ok_or_else(|| Refusal::Missing(format!("no machine {name}")))?;
-            MACHINE
-                .into_iter()
-                .map(|(metric, names)| {
-                    let value = |i: usize, t| {
-                        let up = story::up(spec, t);
-                        up.then(|| story::metric(spec, metric, t).get(i).copied())?
-                    };
-                    Chart {
-                        metric,
-                        lines: names
-                            .iter()
-                            .enumerate()
-                            .map(|(i, name)| line(name, &|t| value(i, t)))
-                            .collect(),
-                    }
-                })
-                .collect()
-        }
-        Subject::Service(id) => {
-            let spec =
-                fleet::service(id).ok_or_else(|| Refusal::Missing(format!("no service {id}")))?;
-            let lines = NODES
-                .iter()
-                .filter(|_| !spec.probes.is_empty())
-                .map(|node| {
-                    let line = line(node, &|t| slowest(spec, node, t));
-                    let failed: Vec<bool> = line.values.iter().map(Option::is_none).collect();
-                    Line {
-                        failing: grid.spans(&failed),
-                        ..line
-                    }
-                })
-                .collect();
-            vec![Chart {
-                metric: Metric::Latency,
-                lines,
-            }]
-        }
-    };
-    charts.retain(|chart| {
-        metric.is_none_or(|metric| chart.metric == metric)
-            && chart
-                .lines
-                .iter()
-                .any(|line| !line.failing.is_empty() || line.values.iter().any(Option::is_some))
-    });
-    Ok(Charts {
-        of: of.clone(),
+/// how long each node's probes of a service took
+pub fn latency(id: &ServiceId, grid: &Grid) -> Result<Latency, Refusal> {
+    let spec = fleet::service(id).ok_or_else(|| Refusal::Missing(format!("no service {id}")))?;
+    let nodes = NODES.iter().filter(|_| !spec.probes.is_empty());
+    Ok(Latency {
         from: Ms(grid.from),
         step_ms: grid.step,
         points: grid.points as u32,
-        charts,
+        nodes: nodes
+            .map(|node| {
+                let values: Vec<_> = grid.times().map(|at| slowest(spec, node, at)).collect();
+                let failed: Vec<bool> = values.iter().map(Option::is_none).collect();
+                NodeLatency {
+                    node: Hostname::from(*node),
+                    values,
+                    failing: grid.spans(&failed),
+                }
+            })
+            .collect(),
     })
-}
-
-/// a machine's metric, its lines added up, while it is up
-fn total(spec: &MachineSpec, metric: Metric, at: i64) -> Option<f64> {
-    story::up(spec, at).then(|| story::metric(spec, metric, at).iter().sum())
 }
 
 /// the slowest of a service's probes from `node`, unless one fails
@@ -484,7 +369,7 @@ fn slowest(spec: &ServiceSpec, node: &str, at: i64) -> Option<f64> {
         return None;
     }
     (0..spec.probes.len())
-        .map(|index| latency(spec, index, node, at))
+        .map(|index| story::latency(spec, index, node, at))
         .try_fold(0.0_f64, |slowest, latency| Some(slowest.max(latency?)))
 }
 
@@ -494,40 +379,39 @@ fn typical(spec: &ServiceSpec, at: i64) -> Option<f64> {
     median(reached.collect()).map(|ms| Unit::Millis.round(ms))
 }
 
-pub fn trends(at: i64) -> Trends {
-    let from = Buckets::from(at);
-    // the mean of `value` over each bucket, a minute at a time, up to now
-    let mean = |unit: Unit, value: &dyn Fn(i64) -> Option<f64>| -> Vec<Option<f64>> {
-        (0..Buckets::COUNT as i64)
-            .map(|i| from + i * Buckets::STEP)
-            .map(|start| {
-                let values: Vec<f64> = (0..Buckets::STEP / MINUTE)
-                    .map(|minute| start + minute * MINUTE)
-                    .take_while(|t| *t <= at)
-                    .filter_map(value)
-                    .collect();
-                (!values.is_empty())
-                    .then(|| unit.round(values.iter().sum::<f64>() / values.len() as f64))
+/// how many moments of a step its shares are counted over
+const WATCHED: i64 = 6;
+
+pub fn trends(grid: &Grid) -> Trends {
+    // the fraction of the step before each point that `held` did
+    let share = |held: &dyn Fn(i64) -> Option<f64>| -> Vec<Option<f64>> {
+        let every = (grid.step / WATCHED).max(STEP);
+        let moments = |to: i64| (0..grid.step / every).map(move |back| to - back * every);
+        grid.times()
+            .map(|to| {
+                let values: Vec<f64> = moments(to).filter_map(held).collect();
+                let sum = values.iter().sum::<f64>();
+                (!values.is_empty()).then(|| Unit::Fraction.round(sum / values.len() as f64))
             })
             .collect()
     };
-    let share = |held: bool| Some(if held { 1.0 } else { 0.0 });
+    let one = |held: bool| Some(if held { 1.0 } else { 0.0 });
     let mut services: Vec<ServiceTrend> = SERVICES
         .iter()
         .map(|spec| {
             let host = fleet::machine(spec.machine).expect("a service's machine is in the fleet");
-            let up = |t| match (spec.probes, spec.unit) {
+            let up = |at| match (spec.probes, spec.unit) {
                 ([], None) => None,
-                ([], Some(_)) => match presence(host, t) {
+                ([], Some(_)) => match presence(host, at) {
                     Presence::Up { booted, .. } => {
-                        share(story::unit(spec, booted, t).0 == UnitState::Active)
+                        one(story::unit(spec, booted, at).0 == UnitState::Active)
                     }
                     Presence::Away { .. } => None,
                 },
                 (probes, _) => {
                     let runs = probes
                         .iter()
-                        .flat_map(|probe| NODES.iter().map(move |node| reach(probe, node, t).0));
+                        .flat_map(|probe| NODES.iter().map(move |node| reach(probe, node, at).0));
                     let succeeded = runs.filter(|ok| *ok).count();
                     Some(succeeded as f64 / (probes.len() * NODES.len()) as f64)
                 }
@@ -535,23 +419,40 @@ pub fn trends(at: i64) -> Trends {
             ServiceTrend {
                 name: ServiceName::from(spec.name),
                 machine: Hostname::from(spec.machine),
-                up: mean(Unit::Fraction, &up),
-                latency: mean(Unit::Millis, &|t| typical(spec, t)),
+                up: share(&up),
+                latency: grid.times().map(|at| typical(spec, at)).collect(),
             }
         })
         .collect();
     services.sort_by(|a, b| (&a.name, &a.machine).cmp(&(&b.name, &b.machine)));
     Trends {
-        from: Ms(from),
-        step_ms: Buckets::STEP,
+        from: Ms(grid.from),
+        step_ms: grid.step,
+        points: grid.points as u32,
         machines: MACHINES
             .iter()
-            .map(|spec| MachineTrend {
-                name: Hostname::from(spec.name),
-                up: mean(Unit::Fraction, &|t| share(story::up(spec, t))),
-                cpu: mean(Unit::Fraction, &|t| total(spec, Metric::Cpu, t)),
-                mem: mean(Unit::Fraction, &|t| total(spec, Metric::Mem, t)),
-                net: mean(Unit::Bytes, &|t| total(spec, Metric::Net, t)),
+            .map(|spec| {
+                let of = |metric, index: usize| -> Vec<Option<f64>> {
+                    let value = |at| {
+                        let up = story::up(spec, at);
+                        up.then(|| story::metric(spec, metric, at).get(index).copied())?
+                    };
+                    grid.times().map(value).collect()
+                };
+                MachineTrend {
+                    name: Hostname::from(spec.name),
+                    up: share(&|at| one(story::up(spec, at))),
+                    cpu: of(Metric::Cpu, 0),
+                    mem: of(Metric::Mem, 0),
+                    disk: of(Metric::Disk, 0),
+                    swap: of(Metric::Swap, 0),
+                    load: of(Metric::Load, 0),
+                    temp: of(Metric::Temp, 0),
+                    rx: of(Metric::Net, 0),
+                    tx: of(Metric::Net, 1),
+                    read: of(Metric::Io, 0),
+                    write: of(Metric::Io, 1),
+                }
             })
             .collect(),
         services,

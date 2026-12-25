@@ -13,7 +13,7 @@ use tokio_tungstenite::tungstenite::{
 
 use super::{
     prometheus::Labels,
-    read::{Written, plain, read},
+    read::{Written, read},
 };
 use crate::web::{
     query::LineId,
@@ -61,18 +61,16 @@ impl Entry {
     /// the line as the web app reads it, none for one that says nothing. the
     /// data plane labels a line from the journal with `machine`, `unit` and
     /// `level`, and one from a file on darwin with `machine` and `file`.
-    /// `raw` keeps the text as it was written
-    pub fn log_line(&self, raw: bool) -> Option<LogLine> {
+    pub fn log_line(&self) -> Option<LogLine> {
         let at = Ms(self.ns.div_euclid(1_000_000));
         let machine = self.label("machine").unwrap_or("unknown");
-        let filed = self.label("level").map(level);
         let reading = read(Written {
             line: &self.line,
             at,
             machine,
-            filed,
-        });
-        let line = |level, text, fields, more| LogLine {
+            filed: self.label("level").map(level),
+        })?;
+        Some(LogLine {
             id: self.id().to_string(),
             at,
             machine: Hostname::from(machine),
@@ -81,20 +79,11 @@ impl Entry {
                 .or_else(|| self.label("file"))
                 .unwrap_or("unknown")
                 .to_owned(),
-            level,
-            text,
-            fields,
-            more,
-        };
-        if raw {
-            let text = plain(&self.line);
-            let (level, more) = match reading {
-                Some(reading) => (reading.level, reading.more),
-                None => (filed.unwrap_or(Level::Info), false),
-            };
-            return (!text.is_empty()).then(|| line(level, text.into_owned(), Vec::new(), more));
-        }
-        reading.map(|reading| line(reading.level, reading.text, reading.fields, reading.more))
+            level: reading.level,
+            text: reading.text,
+            fields: reading.fields,
+            more: reading.more,
+        })
     }
 }
 

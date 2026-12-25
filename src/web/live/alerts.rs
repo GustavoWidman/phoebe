@@ -1,6 +1,6 @@
 //! alerts as the fleet fired them: what fires now from the Alertmanager
-//! cluster, what fired before from this node's `ALERTS` series, which nodes
-//! saw each from theirs, and each one's timeline
+//! cluster, each time one fired from every node's `ALERTS` series, and each
+//! firing's timeline
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -8,10 +8,10 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     alertmanager::ClusterAlert,
-    prometheus::{Labels, Range, RuleAlert, RuleState, Sample},
+    prometheus::{Labels, Range},
 };
 use crate::web::wire::{
-    Alert, AlertId, AlertState, Hostname, Ms, ServiceId, Severity, TimelineEntry,
+    Alert, AlertId, AlertState, Fingerprint, Hostname, Ms, ServiceId, Severity, TimelineEntry,
 };
 
 /// how often every node evaluates its rules
@@ -24,23 +24,6 @@ pub fn step_within(span: i64) -> i64 {
     evaluations * EVALUATION
 }
 
-/// an alert's identity from its labels, as Alertmanager fingerprints it:
-/// FNV-1a over the sorted names and values, each followed by 0xff
-pub fn fingerprint(labels: &Labels) -> AlertId {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for (name, value) in labels {
-        for byte in name
-            .bytes()
-            .chain([0xff])
-            .chain(value.bytes())
-            .chain([0xff])
-        {
-            hash = (hash ^ byte as u64).wrapping_mul(0x0100_0000_01b3);
-        }
-    }
-    AlertId(format!("{hash:016x}"))
-}
-
 /// the labels an `ALERTS` series carries for its alert: its own, without
 /// the metric's name and the state
 pub fn alert_labels(series: &Labels) -> Labels {
@@ -51,188 +34,254 @@ pub fn alert_labels(series: &Labels) -> Labels {
         .collect()
 }
 
-/// the last stretch an alert fired without a break, as one node's `ALERTS`
-/// shows it
-#[derive(Clone, Debug, PartialEq)]
-pub struct Episode {
-    pub labels: Labels,
-    /// its first and last firing sample, epoch ms
-    pub first: i64,
-    pub last: i64,
-}
+/// a rule that fires leaves a sample at every evaluation, so an alert with
+/// none for this long has stopped
+const STOPPED: i64 = 2 * EVALUATION;
+/// an alert that fires again within this long never stopped for whoever was
+/// told of it: a value that wavers at its threshold and a Prometheus that
+/// restarts are one firing
+const AGAIN: i64 = 5 * 60_000;
+/// how far back firings are remembered, a day past the longest range asked
+/// about
+pub const REMEMBERED: i64 = 31 * 24 * 3_600_000;
+/// how long what a store last said stands in for an answer that did not come
+const KEEP: i64 = 60_000;
+/// how much of what a node already told it is asked again, for samples that
+/// arrive late and clocks that differ
+const OVERLAP: i64 = 60_000;
 
-/// each alert's latest episode in a range of `ALERTS{alertstate="firing"}`
-/// sampled every `step` ms
-pub fn episodes(history: &[Range], step: i64) -> BTreeMap<AlertId, Episode> {
-    let mut episodes = BTreeMap::new();
-    for series in history {
-        let times: Vec<i64> = series
-            .points
-            .iter()
-            .filter(|(_, value)| value.is_some())
-            .map(|(t, _)| *t)
-            .collect();
-        let Some(&last) = times.last() else {
-            continue;
-        };
-        // walk back from the last sample until a gap longer than a missed
-        // evaluation or two
-        let mut first = last;
-        for t in times.iter().rev().skip(1) {
-            if first - t > 2 * step.max(EVALUATION) {
-                break;
-            }
-            first = *t;
-        }
-        let labels = alert_labels(&series.labels);
-        let id = fingerprint(&labels);
-        let episode = Episode {
-            labels,
-            first,
-            last,
-        };
-        match episodes.get(&id) {
-            Some(Episode { last: seen, .. }) if *seen >= last => {}
-            _ => {
-                episodes.insert(id, episode);
-            }
-        }
-    }
-    episodes
-}
-
-/// what one node's Prometheus says of the fleet's alerts
+/// every time one alert fired: the first and last moment of each, epoch ms,
+/// oldest first
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Seen {
-    pub firing: BTreeSet<AlertId>,
-    /// every alert it fired within the range asked about
-    pub fired: BTreeSet<AlertId>,
+struct Fired {
+    labels: Labels,
+    spans: Vec<(i64, i64)>,
 }
 
-impl Seen {
-    pub fn new(alerts: &[RuleAlert], fired: &[Sample]) -> Self {
-        Self {
-            firing: alerts
-                .iter()
-                .filter(|alert| alert.state == RuleState::Firing)
-                .map(|alert| fingerprint(&alert.labels))
-                .collect(),
-            fired: fired
-                .iter()
-                .map(|sample| fingerprint(&alert_labels(&sample.labels)))
-                .collect(),
+impl Fired {
+    /// adds a stretch it fired over, as one with those it goes on from
+    fn hold(&mut self, (mut first, mut last): (i64, i64)) {
+        let from = self.spans.partition_point(|span| span.1 + AGAIN < first);
+        let to = self.spans.partition_point(|span| span.0 <= last + AGAIN);
+        if from < to {
+            first = first.min(self.spans[from].0);
+            last = last.max(self.spans[to - 1].1);
         }
+        self.spans.splice(from..to, [(first, last)]);
     }
 }
 
-/// everything an alert list is made of
-pub struct Sources<'a> {
-    pub now: i64,
-    /// how far back resolved alerts reach
-    pub range: i64,
-    /// the cluster's firing alerts; unset when the Alertmanager did not
-    /// answer, and this node's own view stands in
-    pub firing: Option<&'a [ClusterAlert]>,
-    pub episodes: &'a BTreeMap<AlertId, Episode>,
-    /// the step `episodes` were sampled at
-    pub step: i64,
-    /// by node, for each that answered
-    pub seen: &'a BTreeMap<Hostname, Seen>,
-    pub summaries: &'a HashMap<AlertId, String>,
+/// what one node's Prometheus fired
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Past {
+    alerts: BTreeMap<Fingerprint, Fired>,
+    /// when it was last asked; nothing it fired before is missing
+    upto: i64,
 }
 
-/// the alerts that fire, newest first, then those resolved within the
-/// range, newest first
-pub fn list(sources: &Sources) -> Vec<Alert> {
-    let Sources {
-        now,
-        range,
-        firing,
-        episodes,
-        step,
-        seen,
-        summaries,
-    } = *sources;
-    let seen_by = |id: &AlertId, firing: bool| -> Vec<Hostname> {
-        seen.iter()
-            .filter(|(_, seen)| {
-                if firing {
-                    seen.firing.contains(id)
-                } else {
-                    seen.fired.contains(id)
+impl Past {
+    fn learn(&mut self, now: i64, history: &[Range]) {
+        for series in history {
+            let labels = alert_labels(&series.labels);
+            let fired = self
+                .alerts
+                .entry(Fingerprint::of(&labels))
+                .or_insert_with(|| Fired {
+                    labels,
+                    spans: Vec::new(),
+                });
+            for (at, value) in &series.points {
+                if value.is_some() {
+                    fired.hold((*at, *at));
                 }
-            })
+            }
+        }
+        self.alerts.retain(|_, fired| {
+            fired.spans.retain(|(_, last)| *last >= now - REMEMBERED);
+            !fired.spans.is_empty()
+        });
+        self.upto = self.upto.max(now);
+    }
+
+    /// when `alert` last fired, if it did not stop since
+    fn firing(&self, alert: &Fingerprint) -> bool {
+        let last = self.alerts.get(alert).and_then(|fired| fired.spans.last());
+        last.is_some_and(|(_, last)| self.upto - last <= STOPPED)
+    }
+}
+
+/// what the stores said of the fleet's alerts so far
+#[derive(Clone, Debug, Default)]
+pub struct Memory {
+    /// what the cluster last said it fires, and when
+    cluster: Option<(i64, Vec<ClusterAlert>)>,
+    nodes: BTreeMap<Hostname, Past>,
+    /// what each alert said when, epoch ms
+    summaries: HashMap<Fingerprint, BTreeMap<i64, String>>,
+    /// the firings that ended before had their summaries looked for
+    looked: i64,
+}
+
+impl Memory {
+    /// how far back `node` has to be asked at `now` for nothing to be
+    /// missing, in seconds
+    pub fn missing(&self, node: &Hostname, now: i64) -> u64 {
+        let known = self.nodes.get(node).map_or(0, |past| past.upto);
+        (((now - known).max(0) + OVERLAP).min(REMEMBERED) / 1_000) as u64
+    }
+
+    /// takes in what `node` fired since it was last asked: its
+    /// `ALERTS{alertstate="firing"}` over [Memory::missing]
+    pub fn learn(&mut self, node: &Hostname, now: i64, history: &[Range]) {
+        self.nodes
+            .entry(node.clone())
+            .or_default()
+            .learn(now, history);
+    }
+
+    /// takes in what the cluster fires at `now`
+    pub fn learn_cluster(&mut self, now: i64, firing: Vec<ClusterAlert>) {
+        for alert in &firing {
+            if let Some(summary) = alert.annotations.get("summary") {
+                let summary = summary.clone();
+                self.learn_summary(&alert.fingerprint, alert.starts_at.0, summary);
+            }
+        }
+        self.cluster = Some((now, firing));
+    }
+
+    /// takes in what `alert` said at `at`
+    pub fn learn_summary(&mut self, alert: &Fingerprint, at: i64, summary: String) {
+        let said = self.summaries.entry(alert.clone()).or_default();
+        said.insert(at, summary);
+        said.retain(|then, _| at - then <= REMEMBERED);
+    }
+
+    /// since when there are firings that are over at `now` and lack their
+    /// summary, each told of once
+    pub fn unexplained(&mut self, now: i64) -> Option<i64> {
+        let ended = std::mem::replace(&mut self.looked, now - AGAIN)..now - AGAIN;
+        let alerts = self.nodes.values().flat_map(|past| &past.alerts);
+        alerts
+            .flat_map(|(alert, fired)| fired.spans.iter().map(move |span| (alert, *span)))
+            .filter(|(alert, span)| ended.contains(&span.1) && self.said(alert, *span).is_none())
+            .map(|(_, (first, _))| first)
+            .min()
+    }
+
+    /// what `alert` last said of the firing over `span`, up to when its
+    /// resolution was told
+    fn said(&self, alert: &Fingerprint, (first, last): (i64, i64)) -> Option<&String> {
+        let said = self
+            .summaries
+            .get(alert)?
+            .range(first - AGAIN..=last + 2 * AGAIN);
+        said.map(|(_, summary)| summary).next_back()
+    }
+
+    /// the alerts that fire at `now`, newest first, then each firing that
+    /// ended within `range` ms, latest first
+    pub fn list(&self, now: i64, range: i64) -> Vec<Alert> {
+        let cluster: BTreeMap<&Fingerprint, &ClusterAlert> = self
+            .cluster
+            .iter()
+            .filter(|(at, _)| now - at <= KEEP)
+            .flat_map(|(_, firing)| firing)
+            .map(|alert| (&alert.fingerprint, alert))
+            .collect();
+        let mut alerts: BTreeSet<&Fingerprint> = cluster.keys().copied().collect();
+        alerts.extend(self.nodes.values().flat_map(|past| past.alerts.keys()));
+
+        let mut firing = Vec::new();
+        let mut resolved = Vec::new();
+        for alert in alerts {
+            let fired = self.fired(alert);
+            let mut spans = fired.spans.as_slice();
+            let on = self.firing_on(alert);
+            let cluster = cluster.get(alert);
+            let labels = cluster.map_or(&fired.labels, |alert| &alert.labels);
+            let summary = |span| match self.said(alert, span) {
+                Some(summary) => summary.clone(),
+                None => fallback_summary(labels),
+            };
+            let last = spans.last().copied();
+            let current = match (cluster, last) {
+                // the firing the cluster tells of may have begun before it
+                // was told
+                (Some(cluster), Some((first, last))) if last + AGAIN >= cluster.starts_at.0 => {
+                    Some((first.min(cluster.starts_at.0), true))
+                }
+                (Some(cluster), _) => Some((cluster.starts_at.0, false)),
+                // the cluster has not heard of it yet, or did not answer
+                (None, Some((first, _))) if !on.is_empty() => Some((first, true)),
+                (None, _) => None,
+            };
+            if let Some((first, seen)) = current {
+                spans = &spans[..spans.len() - usize::from(seen)];
+                let state = AlertState::Firing;
+                let summary = summary((first, now));
+                firing.push(make(alert, labels, state, Ms(first), summary, on));
+            }
+            for (first, last) in spans {
+                let at = last + EVALUATION;
+                if at < now - range {
+                    continue;
+                }
+                let state = AlertState::Resolved { at: Ms(at) };
+                let by = self.fired_on(alert, (*first, *last));
+                let summary = summary((*first, *last));
+                resolved.push((at, make(alert, labels, state, Ms(*first), summary, by)));
+            }
+        }
+        firing.sort_by_key(|alert| std::cmp::Reverse(alert.starts_at));
+        resolved.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+        firing.extend(resolved.into_iter().map(|(_, alert)| alert));
+        firing
+    }
+
+    /// every time `alert` fired on any node
+    fn fired(&self, alert: &Fingerprint) -> Fired {
+        let mut all = Fired::default();
+        for fired in self
+            .nodes
+            .values()
+            .filter_map(|past| past.alerts.get(alert))
+        {
+            all.labels.clone_from(&fired.labels);
+            for span in &fired.spans {
+                all.hold(*span);
+            }
+        }
+        all
+    }
+
+    /// the nodes that fire `alert`, of those that answered lately
+    fn firing_on(&self, alert: &Fingerprint) -> Vec<Hostname> {
+        let latest = self.nodes.values().map(|past| past.upto).max();
+        self.nodes
+            .iter()
+            .filter(|(_, past)| latest.is_some_and(|latest| latest - past.upto <= KEEP))
+            .filter(|(_, past)| past.firing(alert))
             .map(|(node, _)| node.clone())
             .collect()
-    };
-    let summary = |id: &AlertId, labels: &Labels| {
-        summaries
-            .get(id)
-            .cloned()
-            .unwrap_or_else(|| fallback_summary(labels))
-    };
+    }
 
-    let mut fires: Vec<Alert> = Vec::new();
-    let mut resolved: Vec<Alert> = Vec::new();
-    for alert in firing.unwrap_or_default() {
-        let summary = alert
-            .annotations
-            .get("summary")
-            .cloned()
-            .unwrap_or_else(|| summary(&alert.fingerprint, &alert.labels));
-        fires.push(make(
-            alert.fingerprint.clone(),
-            &alert.labels,
-            AlertState::Firing,
-            alert.starts_at,
-            summary,
-            seen_by(&alert.fingerprint, true),
-        ));
+    /// the nodes that fired `alert` within `span`
+    fn fired_on(&self, alert: &Fingerprint, span: (i64, i64)) -> Vec<Hostname> {
+        let within = |fired: &Fired| {
+            let mut spans = fired.spans.iter();
+            spans.any(|(first, last)| *first <= span.1 && *last >= span.0)
+        };
+        self.nodes
+            .iter()
+            .filter(|(_, past)| past.alerts.get(alert).is_some_and(within))
+            .map(|(node, _)| node.clone())
+            .collect()
     }
-    let firing_ids: BTreeSet<&AlertId> = fires.iter().map(|alert| &alert.id).collect();
-    let mut late = Vec::new();
-    for (id, episode) in episodes {
-        if firing_ids.contains(id) {
-            continue;
-        }
-        // still firing here, though the cluster has not heard of it yet, or
-        // did not answer
-        if now - episode.last <= 2 * step.max(EVALUATION) {
-            late.push(make(
-                id.clone(),
-                &episode.labels,
-                AlertState::Firing,
-                Ms(episode.first),
-                summary(id, &episode.labels),
-                seen_by(id, true),
-            ));
-            continue;
-        }
-        let at = episode.last + EVALUATION;
-        if at < now - range {
-            continue;
-        }
-        resolved.push(make(
-            id.clone(),
-            &episode.labels,
-            AlertState::Resolved { at: Ms(at) },
-            Ms(episode.first),
-            summary(id, &episode.labels),
-            seen_by(id, false),
-        ));
-    }
-    fires.extend(late);
-    fires.sort_by_key(|alert| std::cmp::Reverse(alert.starts_at));
-    resolved.sort_by_key(|alert| match alert.state {
-        AlertState::Resolved { at } => std::cmp::Reverse(at),
-        AlertState::Firing => std::cmp::Reverse(Ms(i64::MAX)),
-    });
-    fires.extend(resolved);
-    fires
 }
 
 fn make(
-    id: AlertId,
+    alert: &Fingerprint,
     labels: &Labels,
     state: AlertState,
     starts_at: Ms,
@@ -241,7 +290,7 @@ fn make(
 ) -> Alert {
     let label = |name: &str| labels.get(name).map(String::as_str);
     Alert {
-        id,
+        id: AlertId::new(alert, starts_at),
         rule: label("alertname").unwrap_or("unknown").to_owned(),
         severity: match label("severity") {
             Some("page") => Severity::Page,
@@ -263,7 +312,8 @@ fn make(
 /// before this phoebe started, and no notice of it was ever logged
 fn fallback_summary(labels: &Labels) -> String {
     let rule = labels.get("alertname").map_or("an alert", String::as_str);
-    match (labels.get("service"), labels.get("machine")) {
+    let about = labels.get("service").or_else(|| labels.get("name"));
+    match (about, labels.get("machine")) {
         (Some(service), Some(machine)) => format!("{rule} for {service} on {machine}"),
         (Some(service), None) => format!("{rule} for {service}"),
         (None, Some(machine)) => format!("{rule} on {machine}"),
@@ -350,7 +400,7 @@ pub fn timeline(
 /// every node's Loki ends up holding
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NoticeLine {
-    pub alert: AlertId,
+    pub alert: Fingerprint,
     pub resolved: bool,
     pub rule: String,
     pub summary: String,

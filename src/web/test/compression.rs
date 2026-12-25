@@ -22,7 +22,7 @@ async fn answered(path: &str, encodings: &str) -> (Option<String>, usize) {
 
 #[tokio::test]
 async fn an_answer_goes_out_compressed_to_a_browser_that_takes_it() {
-    let path = "/api/charts?of=fleet&range=1h";
+    let path = "/api/trends?range=1h";
     let (none, plain) = answered(path, "identity").await;
     assert_eq!(none, None);
     for (encodings, encoding) in [("gzip, br", "br"), ("gzip", "gzip")] {

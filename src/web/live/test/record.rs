@@ -44,24 +44,12 @@ async fn record() {
     }
 
     // the alerts, as the snapshot asks for them
-    let step = alerts::step_within(2 * day);
-    let firing = Named::Firing.promql(registry, "", 60);
-    let history = live
-        .prometheus
-        .range_body(&firing, now - 2 * day, now, step / 1_000)
-        .await
-        .unwrap();
-    write("prometheus/history.json", &history);
     write(
         "alertmanager/alerts.json",
         &live.alertmanager.alerts_body().await.unwrap(),
     );
-    let fired = Named::FiredWithin.promql(registry, "", (day / 1_000) as u64);
+    let fired = Named::Fired.promql(registry, "", (2 * day / 1_000) as u64);
     for (node, prometheus) in &live.peers {
-        write(
-            &format!("nodes/{node}/alerts.json"),
-            &prometheus.alerts_body().await.unwrap(),
-        );
         write(
             &format!("nodes/{node}/fired.json"),
             &prometheus.query_body(&fired).await.unwrap(),
@@ -94,15 +82,8 @@ async fn record() {
         .unwrap();
     write("prometheus/timeline.json", &timeline);
 
-    // charts: a machine's cpu over an hour, a service's latency over six
+    // a service's latency over six hours
     let hour = 3_600_000;
-    let cpu = Named::Cpu.promql(registry, r#"machine="lab""#, 60);
-    let cpu = live
-        .prometheus
-        .range_body(&cpu, now - hour, now, 15)
-        .await
-        .unwrap();
-    write("charts/cpu.json", &cpu);
     let latency = Named::Latency.promql(registry, r#"service="mail""#, 90);
     let latency = live
         .prometheus
@@ -144,8 +125,5 @@ async fn record() {
     };
     write("loki/tail.json", &message);
 
-    write(
-        "meta.json",
-        &json!({ "now": now, "history_step": step }).to_string(),
-    );
+    write("meta.json", &json!({ "now": now }).to_string());
 }
