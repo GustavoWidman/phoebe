@@ -5,7 +5,7 @@
 import { clock } from '#lib/data/clock.svelte.ts';
 import { DAY } from '#lib/derive/format.ts';
 import type { Ms } from '#lib/wire/model.ts';
-import { LENGTHS, time, type Length } from './time.svelte.ts';
+import { HOME, LENGTHS, time, type Length } from './time.svelte.ts';
 
 const seconds = (at: Ms) => String(Math.round(at / 1000));
 
@@ -14,7 +14,7 @@ export function told(): Record<'at' | 'range' | 'from' | 'until', string | null>
 	const { from, to, live } = time.window;
 	return {
 		at: time.past === null ? null : seconds(time.past),
-		range: live && time.length && time.length !== '24h' ? time.length : null,
+		range: live && time.length && time.length !== HOME ? time.length : null,
 		from: live && time.length ? null : seconds(from),
 		until: live ? null : seconds(to)
 	};

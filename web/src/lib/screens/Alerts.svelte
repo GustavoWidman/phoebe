@@ -1,4 +1,7 @@
-<!-- What fires, and what did over the last month: one row for each time something went wrong. -->
+<!--
+	What fires at the moment on screen, and what else did over the last month: one row for each
+	time something went wrong.
+-->
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import Bar from '#lib/alerts/Bar.svelte';
@@ -10,26 +13,43 @@
 	import { alertTitle, endOf, gravity } from '#lib/derive/status.ts';
 	import { router } from '#lib/router.svelte.ts';
 	import Range from '#lib/time/Range.svelte';
-	import { LENGTHS, time } from '#lib/time/time.svelte.ts';
+	import { HOME, LENGTHS, time } from '#lib/time/time.svelte.ts';
 	import Glyph from '#lib/ui/Glyph.svelte';
 	import Title from '#lib/ui/Title.svelte';
 	import { viewport } from '#lib/ui/viewport.svelte.ts';
 
 	const all = $derived(incidents(history.alerts, clock.minute));
-	const firing = $derived(all.filter((i) => i.to === null));
-	const over = $derived(repeats(all.filter((i) => i.to !== null)));
+	const past = $derived(time.past);
+	const fired = (i: Incident) =>
+		past === null ? i.to === null : i.from <= past && (i.to ?? Infinity) > past;
+	const firing = $derived(all.filter(fired));
+	const rest = $derived(all.filter((i) => !fired(i)).sort((a, b) => b.from - a.from));
+	const others = $derived(repeats(rest));
+	const last = $derived(
+		Math.max(...rest.map((i) => i.to ?? Infinity).filter((to) => to <= (past ?? Infinity)))
+	);
 
 	// the axis reaches as far back as the list does
 	onMount(() => {
 		const { past, length } = time;
-		if (past !== null || !length || LENGTHS[length] >= LENGTHS['30d']) return;
-		const back = time.keep();
-		time.over('30d', router.nav.how !== 'load');
+		if (past !== null || !length) return;
+		const wide = LENGTHS[length] >= LENGTHS['30d'];
+		const opened = router.nav.how === 'load';
+		// a range the app opened with is the one this screen left in the address
+		if (wide && !opened) return;
+		const back = wide ? () => time.over(HOME, false) : time.keep();
+		if (!wide) time.over('30d', !opened);
 		return () => {
 			if (time.past === null && time.length === '30d') back();
 		};
 	});
 
+	const title = $derived.by(() => {
+		const { length } = firing;
+		if (past === null) return length ? `${count(length, 'alert')} firing` : 'Nothing is firing';
+		if (!length) return 'Nothing was firing';
+		return `${count(length, 'alert')} ${length === 1 ? 'was' : 'were'} firing`;
+	});
 	const health = (i: Incident) => gravity(i.lead, ...i.rest);
 	/** when the alerts that led fired, then all of it */
 	const spans = (times: Incident[]) => ({
@@ -69,12 +89,9 @@
 {/snippet}
 
 <div class="page">
-	<Title
-		health={firing.length ? health(firing[0]) : 'ok'}
-		title={firing.length ? `${count(firing.length, 'alert')} firing` : 'Nothing is firing'}
-	>
-		{#if !firing.length && over.length}The last one ended {when(
-				over[0][0].to!,
+	<Title health={firing.length ? health(firing[0]) : 'ok'} {title}>
+		{#if !firing.length && last > 0}The last one ended {when(
+				last,
 				clock.minute
 			)}{:else if firing.length}since {when(
 				Math.min(...firing.map((i) => i.from)),
@@ -88,9 +105,9 @@
 		<h2>Last 30 days</h2>
 		{#if viewport.phone}<Range />{/if}
 	</div>
-	{#each over as times, n (times[0].lead.id + times[0].from)}
+	{#each others as times, n (times[0].lead.id + times[0].from)}
 		{@const { from } = times[0]}
-		{#if !over[n - 1] || !sameDay(from, over[n - 1][0].from)}
+		{#if !others[n - 1] || !sameDay(from, others[n - 1][0].from)}
 			<h3>{dayName(from, clock.minute)}</h3>
 		{/if}
 		{@render row(times)}

@@ -16,7 +16,7 @@ export const LENGTHS = {
 	'30d': 30 * DAY
 } as const;
 export type Length = keyof typeof LENGTHS;
-const HOME: Length = '24h';
+export const HOME: Length = '24h';
 const SHORTEST = 5 * MINUTE;
 const LONGEST = 30 * DAY;
 
