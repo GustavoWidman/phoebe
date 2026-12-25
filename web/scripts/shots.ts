@@ -6,14 +6,20 @@
  *   bun scripts/shots.ts [--phoebe <binary>] [--out <dir>] [--only <state>]
  *
  * It starts its own servers with the build in build/, one open to anyone and one that asks its
- * readers to sign in, for the sign-in and device states, holds their clocks still, and drives
- * one browser at a time. Shots land in shots/<state>-<phone|desk>-<light|dark>.png, sheets in
+ * readers to sign in, for the sign-in and device states, holds their clocks still, and takes a
+ * few shots at once. Shots land in shots/<state>-<phone|desk>-<light|dark>.png, sheets in
  * shots/sheet-<phone|desk>-<light|dark>.png.
  */
 import { spawn } from 'node:child_process';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { chromium, webkit, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import {
+	chromium,
+	webkit,
+	type BrowserContext,
+	type BrowserContextOptions,
+	type Page
+} from '@playwright/test';
 import { stubPush, type PushStub } from '../tests/e2e/push.ts';
 
 const WEB = resolve(import.meta.dirname, '..');
@@ -43,7 +49,7 @@ type State = {
 	/** on the fixture that signs its readers in, the page first set up by `before` */
 	signin?: boolean;
 	before?: (page: Page) => Promise<unknown>;
-	act?: (page: Page) => Promise<void>;
+	act?: (page: Page) => Promise<unknown>;
 };
 
 const NEW = 'https://web.push.apple.com/QGxnew-iphone';
@@ -68,45 +74,54 @@ const ended = (page: Page) =>
 		await new Promise((ok) => (store('readwrite').put(stored, 'this').onsuccess = ok));
 	});
 
+/** presses the timeline this far along it */
+const at = (part: number) => async (page: Page) => {
+	const box = (await page.getByRole('slider', { name: 'Moment shown' }).boundingBox())!;
+	await page.mouse.click(box.x + box.width * part, box.y + box.height / 2);
+};
+const radio = (name: string) => (page: Page) =>
+	page.getByRole('radio', { name, exact: true }).first().click();
+
+const PORTFOLIO = '/machines/oracle-2/services/portfolio';
 const STATES: State[] = [
 	{ name: 'fleet', t: FIRING, path: () => '/' },
+	{ name: 'fleet-past', t: FIRING, path: () => '/', act: at(0.86) },
+	{ name: 'fleet-tracks', t: FIRING, path: () => '/', act: radio('Tracks') },
+	{ name: 'fleet-table', t: FIRING, path: () => '/', act: radio('Table') },
 	{ name: 'fleet-clear', t: CLEAR, path: () => '/' },
 	{ name: 'machine', t: FIRING, path: () => '/machines/oracle-1' },
 	{ name: 'machine-resting', t: FIRING, path: () => '/machines/laptop-mac' },
-	{ name: 'service', t: FIRING, path: () => '/machines/oracle-2/services/portfolio' },
-	{
-		name: 'service-tap',
-		t: FIRING,
-		path: () => '/machines/oracle-2/services/portfolio',
-		act: async (page) => {
-			await page.locator('.map g[data-node="oracle-2"]').click();
-			await settle(page);
-		}
-	},
-	{ name: 'service-clear', t: CLEAR, path: () => '/machines/oracle-2/services/portfolio' },
+	{ name: 'service', t: FIRING, path: () => PORTFOLIO },
+	{ name: 'service-clear', t: CLEAR, path: () => PORTFOLIO },
+	{ name: 'alerts', t: FIRING, path: () => '/alerts' },
+	{ name: 'alerts-clear', t: CLEAR, path: () => '/alerts' },
 	{ name: 'alert-page', t: FIRING, path: (a) => `/alerts/${a.UnitFailed}` },
 	{ name: 'alert-info', t: FIRING, path: (a) => `/alerts/${a.CertExpiring}` },
 	{ name: 'alert-resolved', t: FIRING, path: (a) => `/alerts/${a.DiskAlmostFull}` },
-	{ name: 'alert-page-resolved', t: CLEAR, path: (a) => `/alerts/${a.UnitFailed}` },
+	{ name: 'logs', t: FIRING, path: () => '/logs' },
+	{ name: 'logs-past', t: FIRING, path: () => '/logs', act: at(0.6) },
+	{ name: 'logs-search', t: FIRING, path: () => '/logs?q=lavalink&level=warn' },
+	{ name: 'logs-none', t: FIRING, path: () => '/logs?q=/(/' },
 	{
-		name: 'logs',
+		name: 'logs-line',
 		t: FIRING,
-		path: () => '/logs',
-		act: async (page) => {
-			await page.getByRole('searchbox').fill('lavalink');
-			await page.waitForTimeout(600);
-			await settle(page);
-		}
+		path: () => '/logs?q=unreachable',
+		act: (page) => page.locator('[data-id]').first().click()
 	},
 	{
-		name: 'logsheet',
+		name: 'logs-units',
 		t: FIRING,
-		path: () => '/machines/oracle-1',
+		path: () => '/logs',
 		on: ['phone'],
+		act: (page) => page.getByRole('button', { name: 'Unit', exact: true }).click()
+	},
+	{
+		name: 'finder',
+		t: FIRING,
+		path: () => '/',
 		act: async (page) => {
-			await page.locator('.dock').click();
-			await page.waitForSelector('.sheet .logs .l');
-			await page.waitForTimeout(500);
+			await page.getByRole('button', { name: /^Go to/ }).click();
+			await page.getByRole('combobox').fill('or');
 		}
 	},
 	{ name: 'device', t: FIRING, path: () => '/device' },
@@ -129,7 +144,7 @@ const STATES: State[] = [
 		signin: true,
 		before: async (page) => {
 			await page.goto(`${SIGNIN}/device`);
-			await page.waitForSelector('[data-session]');
+			await page.getByRole('heading', { name: 'Session', exact: true }).waitFor();
 			await ended(page);
 			await offTailnet(page);
 		}
@@ -148,9 +163,8 @@ const STATES: State[] = [
 		signin: true,
 		before: push({ permission: 'default', subscription: null, subscribe: { endpoint: NEW } }),
 		act: async (page) => {
-			await page.getByRole('button', { name: 'Turn on' }).click();
+			await page.locator('[data-push]').getByRole('switch').click();
 			await page.waitForSelector('.entry');
-			await page.locator('section.push').scrollIntoViewIfNeeded();
 		}
 	},
 	{
@@ -180,15 +194,12 @@ const STATES: State[] = [
 	}
 ];
 
-/** waits for the screen, its charts and the fonts */
+/** waits for the screen, all it asked for and the fonts */
 async function settle(page: Page) {
-	await page.waitForSelector('.tb, .hero, .lh');
 	await page.waitForFunction(
-		() =>
-			[...document.querySelectorAll('.ch')].every((c) => c.querySelector('svg')) &&
-			document.fonts.status === 'loaded'
+		() => document.querySelector('main')?.childElementCount && document.fonts.status === 'loaded'
 	);
-	await page.waitForTimeout(300);
+	await page.waitForTimeout(700);
 }
 
 async function seek(t: number) {
@@ -200,9 +211,9 @@ async function seek(t: number) {
 
 /** the id of each alert of the snapshot, by its rule */
 async function alertIds(): Promise<Record<string, string>> {
-	const res = await fetch(`${BASE}/api/alerts?range=24h`);
+	const res = await fetch(`${BASE}/api/alerts?range=30d`);
 	const alerts = (await res.json()) as { id: string; rule: string }[];
-	return Object.fromEntries(alerts.map((a) => [a.rule, a.id]));
+	return Object.fromEntries(alerts.reverse().map((a) => [a.rule, a.id]));
 }
 
 const servers = [
@@ -241,64 +252,76 @@ for (const base of [BASE, SIGNIN])
 async function signedIn(context: BrowserContext) {
 	const page = await context.newPage();
 	await page.goto(`${SIGNIN}/signin`);
-	await page.waitForSelector('.auth .kv');
+	await page.getByRole('heading', { name: 'Signed in' }).waitFor();
 	await page.close();
 }
 
 mkdirSync(OUT, { recursive: true });
-const DEVICES: Record<Device, () => Promise<Browser>> = {
-	phone: () => webkit.launch(),
-	desk: () => chromium.launch()
+const browsers = { phone: await webkit.launch(), desk: await chromium.launch() };
+const SIZES: Record<Device, BrowserContextOptions> = {
+	phone: {
+		viewport: { width: 390, height: 844 },
+		deviceScaleFactor: 2,
+		isMobile: true,
+		hasTouch: true
+	},
+	desk: { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 }
 };
-const shots: Record<string, string[]> = {};
-const states = STATES.filter((s) => !ONLY || s.name === ONLY);
-for (const device of ['phone', 'desk'] as Device[]) {
-	const browser = await DEVICES[device]();
-	for (const scheme of ['light', 'dark'] as const) {
-		const context = await browser.newContext({
-			...(device === 'phone'
-				? {
-						viewport: { width: 390, height: 844 },
-						deviceScaleFactor: 2,
-						isMobile: true,
-						hasTouch: true
-					}
-				: { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 }),
-			colorScheme: scheme,
-			reducedMotion: 'reduce',
-			timezoneId: 'America/Sao_Paulo',
-			locale: 'en-US',
-			serviceWorkers: 'block'
-		});
-		await signedIn(context);
-		for (const state of states) {
-			if (state.on && !state.on.includes(device)) continue;
-			await seek(state.t);
-			const page = await context.newPage();
-			await state.before?.(page);
-			const base = state.signin ? SIGNIN : BASE;
-			await page.goto(`${base}${state.path(await alertIds())}`);
-			await settle(page);
-			if (state.name.startsWith('signin-')) await page.waitForTimeout(1500);
-			await state.act?.(page);
-			const file = join(OUT, `${state.name}-${device}-${scheme}.png`);
-			await page.screenshot({ path: file });
-			(shots[`${device}-${scheme}`] ??= []).push(file);
-			console.log(file);
-			await page.close();
-			// a state that ended the session leaves the next to sign in again
-			if (state.name === 'signin-ended') await signedIn(context);
-		}
-		await context.close();
+
+type Shot = { state: State; device: Device; scheme: 'light' | 'dark'; file: string };
+const shots: Shot[] = STATES.filter((s) => !ONLY || s.name === ONLY).flatMap((state) =>
+	(state.on ?? (['phone', 'desk'] as Device[])).flatMap((device) =>
+		(['light', 'dark'] as const).map((scheme) => ({
+			state,
+			device,
+			scheme,
+			file: join(OUT, `${state.name}-${device}-${scheme}.png`)
+		}))
+	)
+);
+
+/** a browser of its own for each, so that what one chose does not show on another */
+async function shoot({ state, device, scheme, file }: Shot, alerts: Record<string, string>) {
+	const context = await browsers[device].newContext({
+		...SIZES[device],
+		colorScheme: scheme,
+		reducedMotion: 'reduce',
+		timezoneId: 'America/Sao_Paulo',
+		locale: 'en-US',
+		serviceWorkers: 'block'
+	});
+	if (state.signin) await signedIn(context);
+	const page = await context.newPage();
+	await state.before?.(page);
+	await page.goto(`${state.signin ? SIGNIN : BASE}${state.path(alerts)}`);
+	await settle(page);
+	if (state.name.startsWith('signin-')) await page.waitForTimeout(1500);
+	if (state.act) {
+		await state.act(page);
+		await settle(page);
 	}
-	await browser.close();
+	await page.screenshot({ path: file });
+	console.log(file);
+	await context.close();
+}
+
+// the clock is one for all, so the shots of one time are taken together, a few at once
+const AT_ONCE = 4;
+for (const t of new Set(shots.map((s) => s.state.t))) {
+	await seek(t);
+	const alerts = await alertIds();
+	const left = shots.filter((s) => s.state.t === t);
+	const work = async () => {
+		for (let shot; (shot = left.shift());) await shoot(shot, alerts);
+	};
+	await Promise.all(Array.from({ length: AT_ONCE }, work));
 }
 
 if (!ONLY) {
 	// contact sheets: every state of one device and theme, side by side, labeled
-	const browser = await chromium.launch();
-	const page = await browser.newPage({ deviceScaleFactor: 1 });
-	for (const [key, files] of Object.entries(shots)) {
+	const page = await browsers.desk.newPage({ deviceScaleFactor: 1 });
+	for (const key of ['phone-light', 'phone-dark', 'desk-light', 'desk-dark']) {
+		const files = shots.map((s) => s.file).filter((f) => f.endsWith(`-${key}.png`));
 		const phone = key.startsWith('phone');
 		const cols = phone ? 7 : 4;
 		const w = phone ? 390 : 720;
@@ -317,6 +340,6 @@ if (!ONLY) {
 		await page.screenshot({ path: file, fullPage: true });
 		console.log(file);
 	}
-	await browser.close();
 }
+await Promise.all(Object.values(browsers).map((b) => b.close()));
 servers.forEach((s) => s.kill());
