@@ -314,6 +314,53 @@ in
         only. `null` sends nothing.
       '';
     };
+
+    alerting.receivers = mkOption {
+      type = types.attrsOf (
+        types.submodule {
+          options = {
+            urlFile = mkOption {
+              type = types.str;
+              example = "/run/agenix/responder-url";
+              description = ''
+                A file on the node that holds the URL alone. It never reaches
+                the nix store, so the URL may be a secret. On NixOS root
+                reading it is enough, on macOS `_phoebe` must be able to. While
+                it is missing, posting to this receiver fails and the others
+                still get theirs.
+              '';
+            };
+            severities = mkOption {
+              type = types.nonEmptyListOf (
+                types.enum [
+                  "page"
+                  "info"
+                ]
+              );
+              default = [
+                "page"
+                "info"
+              ];
+              example = [ "page" ];
+              description = "The severities of the alerts posted to it.";
+            };
+          };
+        }
+      );
+      default = { };
+      example = lib.literalExpression ''
+        {
+          responder = {
+            urlFile = config.age.secrets.responder-url.path;
+            severities = [ "page" ];
+          };
+        }
+      '';
+      description = ''
+        Webhooks alerts are posted to besides `alerting.webhook`, by name, in
+        the same format.
+      '';
+    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -335,6 +382,10 @@ in
       {
         assertion = probesWith (probe: (probe.kind == "dns") != (probe.query != null)) == [ ];
         message = "phoebe: every dns probe, and only a dns probe, sets query.";
+      }
+      {
+        assertion = !(cfg.alerting.receivers ? phoebe);
+        message = "phoebe: services.phoebe.alerting.receivers.phoebe has the name of alerting.webhook's own receiver.";
       }
     ]
     ++ map (node: {

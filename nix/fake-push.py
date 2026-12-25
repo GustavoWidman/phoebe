@@ -1,8 +1,10 @@
 # A push service for the VM test, on 127.0.0.1:8088. It decrypts each message
 # as the browser of RFC 8291's appendix A, verifies the VAPID token, logs what
-# it saw as a JSON line to the file it is given, and answers 201.
+# it saw as a JSON line to the file it is given, and answers 201. What is posted
+# to /hook, JSON as it stands, goes to hooks.jsonl beside that file.
 import base64
 import json
+import os
 import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -65,6 +67,9 @@ def verify(authorization):
 class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         body = self.rfile.read(int(self.headers["Content-Length"]))
+        if self.path == "/hook":
+            hooks = os.path.join(os.path.dirname(sys.argv[1]), "hooks.jsonl")
+            return self.accept(hooks, json.loads(body))
         key, claims = verify(self.headers["Authorization"])
         seen = {
             "path": self.path,
@@ -75,7 +80,10 @@ class Handler(BaseHTTPRequestHandler):
             "urgency": self.headers["Urgency"],
             "message": json.loads(decrypt(body)),
         }
-        with open(sys.argv[1], "a") as log:
+        self.accept(sys.argv[1], seen)
+
+    def accept(self, path, seen):
+        with open(path, "a") as log:
             log.write(json.dumps(seen) + "\n")
         self.send_response(201)
         self.send_header("Content-Length", "0")

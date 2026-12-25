@@ -170,6 +170,13 @@ let
               enable = true;
               inherit fleet;
               alerting.webhook = "http://127.0.0.1:8080/alerts";
+              alerting.receivers = {
+                archive.urlFile = "/run/agenix/archive-url";
+                responder = {
+                  urlFile = "/run/agenix/responder-url";
+                  severities = [ "page" ];
+                };
+              };
             };
           };
         }
@@ -695,6 +702,9 @@ pkgs.runCommandLocal "phoebe-rules"
     promtool check config ${json "prometheus.yml" (generated.prometheus rules)}
     promtool test rules ${json "tests.yml" tests}
     amtool check-config ${json "alertmanager.yml" generated.alertmanager}
+    routed() { amtool config routes test --config.file ${json "alertmanager.yml" generated.alertmanager} "$@"; }
+    routed --verify.receivers=archive,responder,phoebe severity=page alertname=MachineDown
+    routed --verify.receivers=archive,phoebe severity=info alertname=LogsBacklog
 
     # a machine that is down holds back the alerts of its own services alone,
     # not those of a service of the same name on another machine

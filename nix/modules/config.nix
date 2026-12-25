@@ -12,6 +12,8 @@
   # darwin only: the log files vector reads, and the ones it leaves alone
   logFiles ? [ ],
   logExclude ? [ ],
+  # where alertmanager reads the URL of the receiver of that name
+  urlFile ? name: cfg.alerting.receivers.${name}.urlFile,
 }:
 let
   inherit (lib)
@@ -22,14 +24,17 @@ let
     filterAttrs
     length
     listToAttrs
+    mapAttrsToList
     min
     nameValuePair
     optional
     optionalAttrs
+    optionals
     unique
     ;
 
   inherit (cfg.fleet) machines nodes services;
+  inherit (cfg.alerting) receivers;
 
   ports = {
     prometheus = 9090;
@@ -351,6 +356,16 @@ let
       group_wait = "30s";
       group_interval = "5m";
       repeat_interval = "4h";
+      # an alert stays with the routes it matches here and never falls back to
+      # the receiver above, so the last one hands it everything
+      routes = optionals (receivers != { }) (
+        mapAttrsToList (name: receiver: {
+          receiver = name;
+          matchers = [ ''severity=~"${concatStringsSep "|" receiver.severities}"'' ];
+          continue = true;
+        }) receivers
+        ++ [ { receiver = "phoebe"; } ]
+      );
     };
     # a machine that is down says so once, instead of once for each of its
     # services and stores
@@ -371,7 +386,16 @@ let
           send_resolved = true;
         };
       }
-    ];
+    ]
+    ++ map (name: {
+      inherit name;
+      webhook_configs = [
+        {
+          url_file = urlFile name;
+          send_resolved = true;
+        }
+      ];
+    }) (attrNames receivers);
   };
 
   loki = {
