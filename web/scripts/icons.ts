@@ -3,7 +3,7 @@
  *
  *   bun scripts/icons.ts            (from web/)
  *
- * The icon is the crescent of the wordmark's glyph (`moon` in src/lib/ui/Icon.svelte) on its
+ * The icon is the crescent of the wordmark's glyph (src/lib/ui/Moon.svelte) on its
  * own: a violet crescent on a paper tile. coeus draws a paper ring on an ink tile, so the two
  * sit apart on a Home Screen. Rasterizing goes through
  * Chromium; set CHROMIUM to a browser binary when the Playwright-managed one is not installed.
