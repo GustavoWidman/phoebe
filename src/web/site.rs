@@ -26,8 +26,9 @@ use serde::Serialize;
 use tower_http::services::{ServeDir, ServeFile};
 
 use super::{
+    feed::Frame,
     push::Push,
-    query::{AlertsQuery, LogPageQuery, LogQuery, SeriesQuery},
+    query::{AlertsQuery, ChartsQuery, LogPageQuery, LogQuery},
     session::Sessions,
     source::Source,
     wire::{AlertId, Hello, LogEvent, Ms, SCHEMA, StreamEvent},
@@ -76,7 +77,8 @@ pub fn router(source: Source, settings: Settings) -> Router {
     let api = Router::new()
         .route("/hello", get(hello))
         .route("/stream", get(stream))
-        .route("/series", get(series))
+        .route("/trends", get(trends))
+        .route("/charts", get(charts))
         .route("/logs", get(logs))
         .route("/logs/tail", get(tail))
         .route("/alerts", get(alerts))
@@ -261,33 +263,33 @@ impl FromRequestParts<Shared> for Signed {
     }
 }
 
-/// the whole fleet on connect, then again whenever it changes, until the
-/// session ends
+/// the whole fleet on connect, then what changes and the numbers of every
+/// scrape, until the session ends
 async fn stream(signed: Signed, State(app): State<Shared>) -> Response {
-    let snapshots = futures_util::stream::unfold(
-        (app.source.fleet(), true),
-        |(mut fleet, first)| async move {
-            if !first && fleet.changed().await.is_err() {
-                return None;
-            }
-            let snapshot = fleet.borrow_and_update().clone();
-            let event = message(&StreamEvent::Snapshot((*snapshot).clone()));
-            Some((event, (fleet, false)))
-        },
-    );
+    let event = |frame: Frame| Event::default().event(frame.kind).data(&*frame.data);
     events(expiring(
-        snapshots.boxed(),
+        app.source.feed().events().map(event).boxed(),
         signed.expires,
-        message(&StreamEvent::Expired),
+        event(Frame::of(&StreamEvent::Expired)),
     ))
 }
 
-async fn series(
+async fn trends(_: Signed, State(app): State<Shared>) -> Response {
+    let trends = app.source.trends().await;
+    trends
+        .map(|trends| Json(&*trends).into_response())
+        .into_response()
+}
+
+async fn charts(
     _: Signed,
     State(app): State<Shared>,
-    Query(query): Query<SeriesQuery>,
+    Query(query): Query<ChartsQuery>,
 ) -> Response {
-    app.source.series(&query).await.map(Json).into_response()
+    let charts = app.source.charts(&query).await;
+    charts
+        .map(|charts| Json(&*charts).into_response())
+        .into_response()
 }
 
 async fn logs(_: Signed, State(app): State<Shared>, Query(query): Query<LogPageQuery>) -> Response {
@@ -378,15 +380,6 @@ fn message(message: &(impl Serialize + Kind)) -> Event {
 /// the name a message goes by, the same as its `kind` field
 trait Kind {
     fn kind(&self) -> &'static str;
-}
-
-impl Kind for StreamEvent {
-    fn kind(&self) -> &'static str {
-        match self {
-            Self::Snapshot(_) => "snapshot",
-            Self::Expired => "expired",
-        }
-    }
 }
 
 impl Kind for LogEvent {

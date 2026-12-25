@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use super::Recorded;
 use crate::web::{
+    grid::Grid,
     live::{
         alertmanager,
         alerts::{self, NoticeLine, Sources},
@@ -14,9 +15,11 @@ use crate::web::{
     wire::*,
 };
 
-fn up(machine: &Machine) -> (&Vitals, &Units) {
+fn units(machine: &Machine) -> &Units {
     match &machine.state {
-        MachineState::Up { vitals, units, .. } => (vitals, units),
+        MachineState::Up {
+            units: Some(units), ..
+        } => units,
         other => panic!("{} is {other:?}", machine.name),
     }
 }
@@ -43,15 +46,15 @@ fn every_machine_of_the_recorded_fleet_is_up_with_its_hardware() {
         ]
     );
     for machine in &snapshot.machines {
-        let (vitals, units) = up(machine);
+        let vitals = &snapshot.pulse.machines[&machine.name.0];
         for fraction in [vitals.cpu, vitals.mem, vitals.disk] {
             assert!(
-                (0.0..=1.0).contains(&fraction),
+                fraction.is_some_and(|fraction| (0.0..=1.0).contains(&fraction)),
                 "{}: {vitals:?}",
                 machine.name
             );
         }
-        assert!(units.active > 0, "{} runs no units", machine.name);
+        assert!(units(machine).active > 0, "{} runs no units", machine.name);
         let hardware = machine.hardware.as_ref().expect("hardware");
         assert!(["aarch64", "x86_64"].contains(&hardware.arch.as_str()));
         assert!(
@@ -72,13 +75,11 @@ fn every_machine_of_the_recorded_fleet_is_up_with_its_hardware() {
 #[test]
 fn a_virtual_machine_works_a_fraction_of_its_cpu() {
     let snapshot = Recorded::load().snapshot();
-    let oracle = snapshot
-        .machines
-        .iter()
-        .find(|machine| machine.name.0 == "oracle-1")
-        .unwrap();
-    let (vitals, _) = up(oracle);
-    assert!(vitals.cpu > 0.0 && vitals.cpu < 0.5, "{vitals:?}");
+    let vitals = &snapshot.pulse.machines["oracle-1"];
+    assert!(
+        vitals.cpu.is_some_and(|cpu| cpu > 0.0 && cpu < 0.5),
+        "{vitals:?}"
+    );
 }
 
 #[test]
@@ -96,12 +97,8 @@ fn every_probe_is_seen_from_every_node() {
             probe.target
         );
         for view in &probe.views {
-            assert!(
-                view.ok && view.latency_ms > 0.0,
-                "{}: {view:?}",
-                probe.target
-            );
-            assert!(view.since.0 <= recorded.now);
+            assert!(view.ok, "{}: {view:?}", probe.target);
+            assert!(view.since.is_some_and(|since| since.0 <= recorded.now));
         }
         let certified = probe.target.starts_with("https://") || probe.tls;
         if probe.target.starts_with("https://") {
@@ -136,12 +133,11 @@ fn a_failed_launchd_job_fails_from_when_its_alert_went_pending() {
         .iter()
         .find(|machine| machine.name.0 == "laptop-mac")
         .unwrap();
-    let (_, units) = up(laptop);
     assert_eq!(
-        units.failed,
+        units(laptop).failed,
         [FailedUnit {
             name: "org.nixos.niks3-auto-upload".into(),
-            since: Ms(1_795_627_721_000),
+            since: Some(Ms(1_795_627_721_000)),
         }]
     );
 }
@@ -296,64 +292,108 @@ fn a_tails_batch_is_oldest_first() {
     assert!(lines.windows(2).all(|pair| pair[0].at <= pair[1].at));
 }
 
+/// the one chart of `of` whose series answered `answers`
+fn chart(of: &Subject, metric: Metric, answers: &[Vec<prometheus::Range>], grid: &Grid) -> Chart {
+    let registry = Recorded::load().registry;
+    let (plans, _) = charts::plans(&registry, of).unwrap();
+    let plan = plans.iter().find(|plan| plan.metric == metric).unwrap();
+    plan.chart(&registry, answers, grid).unwrap()
+}
+
+/// the grid a recorded range was asked on
+fn grid_of(ranges: &[prometheus::Range]) -> Grid {
+    let times: Vec<i64> = ranges[0].points.iter().map(|(at, _)| *at).collect();
+    Grid {
+        from: times[0],
+        step: times[1] - times[0],
+        points: times.len(),
+    }
+}
+
 #[test]
 fn a_chart_is_its_answer_on_the_grid() {
     let ranges = prometheus::matrix(&Recorded::file("charts/cpu.json")).unwrap();
-    let points = &ranges[0].points;
-    let grid: Vec<i64> = points.iter().map(|(t, _)| *t).collect();
-    let SeriesData::Lines { lines } = charts::lines(vec![("cpu", ranges.clone())], &grid) else {
-        panic!("not lines");
-    };
-    assert_eq!(lines[0].name, "cpu");
+    let grid = grid_of(&ranges);
+    let lab = Subject::Machine("lab".into());
+    let cpu = chart(&lab, Metric::Cpu, std::slice::from_ref(&ranges), &grid);
+    assert_eq!(cpu.lines[0].name, "cpu");
+    assert_eq!(cpu.lines[0].values.len(), grid.points);
     assert!(
-        lines[0]
-            .points
+        cpu.lines[0]
+            .values
             .iter()
-            .all(|(_, v)| v.is_some_and(|v| (0.0..=1.0).contains(&v)))
+            .all(|value| value.is_some_and(|value| (0.0..=1.0).contains(&value)))
     );
 
+    // the fleet's has a line per machine, empty for one with no answer
+    let fleet = chart(&Subject::Fleet, Metric::Cpu, &[ranges], &grid);
+    let measured: Vec<(&str, bool)> = fleet
+        .lines
+        .iter()
+        .map(|line| (line.name.as_str(), line.values.iter().any(Option::is_some)))
+        .collect();
+    assert_eq!(measured.len(), 6);
+    assert!(measured.iter().all(|(name, any)| *any == (*name == "lab")));
+
     let latency = prometheus::matrix(&Recorded::file("charts/latency.json")).unwrap();
-    let grid: Vec<i64> = latency[0].points.iter().map(|(t, _)| *t).collect();
-    let SeriesData::Band { points } = charts::band(&latency, &grid) else {
-        panic!("not a band");
+    let grid = grid_of(&latency);
+    let mail = Subject::Service(ServiceId::new("oracle-2", "mail"));
+    let latency = chart(&mail, Metric::Latency, &[latency, Vec::new()], &grid);
+    let nodes: Vec<&str> = latency
+        .lines
+        .iter()
+        .map(|line| line.name.as_str())
+        .collect();
+    assert_eq!(nodes, ["altar", "lab", "oracle-1", "oracle-2"]);
+    assert!(latency.lines.iter().all(|line| line.failing.is_empty()));
+}
+
+#[test]
+fn a_chart_with_nothing_to_show_is_left_out() {
+    let registry = Recorded::load().registry;
+    let lab = Subject::Machine("lab".into());
+    let (plans, on) = charts::plans(&registry, &lab).unwrap();
+    assert_eq!(on, r#"machine="lab""#);
+    let grid = Grid {
+        from: 0,
+        step: 15_000,
+        points: 3,
     };
-    let measured: Vec<_> = points.iter().filter(|(_, lo, ..)| lo.is_some()).collect();
-    assert!(!measured.is_empty());
-    for (_, lo, mid, hi) in measured {
-        assert!(lo <= mid && mid <= hi, "{lo:?} {mid:?} {hi:?}");
+    for plan in plans {
+        let nothing = vec![Vec::new(); plan.series.len()];
+        assert_eq!(plan.chart(&registry, &nothing, &grid), None);
     }
 }
 
 #[test]
 fn a_failing_probe_is_told_apart_from_no_data() {
-    let grid: Vec<i64> = (1..=8).map(|k| k * 60_000).collect();
+    let grid = Grid {
+        from: 60_000,
+        step: 60_000,
+        points: 8,
+    };
     let prober = |node: &str, failed: &[i64]| prometheus::Range {
         labels: Labels::from([("prober".to_owned(), node.to_owned())]),
         points: failed.iter().map(|k| (k * 60_000, Some(0.0))).collect(),
     };
     // lab fails at minutes 3 and 4, oracle-1 at 8; minutes nothing measured
     // at all are not failures, so they make no span
-    let failed = [prober("lab", &[3, 4]), prober("oracle-1", &[8])];
+    let failed = vec![prober("lab", &[3, 4]), prober("oracle-1", &[8])];
+    let mail = Subject::Service(ServiceId::new("oracle-2", "mail"));
+    let latency = chart(&mail, Metric::Latency, &[Vec::new(), failed], &grid);
+    let failing = |node: &str| {
+        let line = latency.lines.iter().find(|line| line.name == node);
+        line.unwrap().failing.clone()
+    };
     let minute = |k: i64| Ms(k * 60_000);
 
     assert_eq!(
-        charts::failing(&failed, Some(&Hostname::from("lab")), &grid),
+        failing("lab"),
         [(minute(2), minute(5))],
         "from the last point before to the first after, as the line's gap runs"
     );
-    assert_eq!(
-        charts::failing(&failed, None, &grid),
-        [(minute(2), minute(5)), (minute(7), minute(8))],
-        "the band: any node"
-    );
-    assert_eq!(
-        charts::failing(&failed, Some(&Hostname::from("altar")), &grid),
-        []
-    );
-    assert_eq!(
-        charts::spans(&[true, false, false], &grid[..3]),
-        [(minute(1), minute(2))]
-    );
+    assert_eq!(failing("oracle-1"), [(minute(7), minute(8))]);
+    assert_eq!(failing("altar"), []);
 }
 
 #[test]

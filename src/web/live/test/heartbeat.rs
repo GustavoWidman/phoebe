@@ -6,7 +6,12 @@ use serde_json::{Value, json};
 
 use super::Recorded;
 use crate::web::{
-    live::{prometheus::Sample, promql::Named, registry::Registry, snapshot},
+    live::{
+        prometheus::{self, Sample},
+        promql::Named,
+        registry::Registry,
+        snapshot::{Answers, Memory},
+    },
     wire::*,
 };
 
@@ -90,21 +95,24 @@ fn a_heartbeat_is_fresh_late_missing_or_unknown() {
             .into(),
         value: (now - ago_ms) as f64 / 1_000.0,
     };
-    answers.series.insert(
+    answers.insert(
         Named::Heartbeat,
+        now,
         vec![
             gauge("backup", "lab", 10 * 60_000),
             gauge("mail", "oracle-2", 20 * 60_000),
         ],
     );
     // desktop-nixos is off, so its gauges are unknown, not missing
-    for sample in answers.series.get_mut(&Named::Up).unwrap() {
+    let mut up = prometheus::vector(&Recorded::file("prometheus/up.json")).unwrap();
+    for sample in &mut up {
         if sample.labels["machine"] == "desktop-nixos" {
             sample.value = 0.0;
         }
     }
+    answers.insert(Named::Up, now, up);
 
-    let snapshot = snapshot::build(&registry, &answers, now, Vec::new());
+    let snapshot = recorded.tick(&registry, &answers, now, &mut Memory::default());
     let heartbeat = |machine: &str, name: &str| {
         let service = snapshot
             .services
@@ -144,8 +152,7 @@ fn a_heartbeat_is_fresh_late_missing_or_unknown() {
     assert!(mail.unit.is_some() && mail.probes.len() == 3);
 
     // a prometheus that does not answer leaves every heartbeat unknown
-    answers.series.remove(&Named::Heartbeat);
-    let snapshot = snapshot::build(&registry, &answers, now, Vec::new());
+    let snapshot = recorded.tick(&registry, &Answers::default(), now, &mut Memory::default());
     assert!(
         snapshot
             .services

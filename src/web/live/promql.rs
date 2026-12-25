@@ -4,18 +4,18 @@
 
 use super::registry::Registry;
 
-/// a series and the PromQL behind it. the snapshot asks for every one of
-/// [Named::SNAPSHOT] at once; the charts and alerts ask for the others
+/// a series and the PromQL behind it. every tick asks for all of
+/// [Named::TICK] at once; [Named::HISTORY] is asked in the background, to
+/// tell since when a state holds; the trends, charts and alerts ask for the
+/// others
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Named {
     /// 1 while a machine's node exporter answers its scrape, 0 while not
     Up,
-    /// the last minute within a week a machine answered
+    /// the last minute a machine answered
     LastUp,
-    /// the last minute within a week a machine did not answer
+    /// the last minute a machine did not answer
     LastDown,
-    /// the first minute within a week a machine was scraped at all
-    FirstScraped,
     BootTime,
     /// `node_uname_info`, whose `exported_machine` is the architecture
     Uname,
@@ -27,6 +27,8 @@ pub enum Named {
     Cpu,
     /// the fraction of memory in use
     Mem,
+    /// the fraction of swap in use, unset without swap
+    Swap,
     /// the fraction of the root filesystem in use
     Disk,
     Load,
@@ -34,6 +36,19 @@ pub enum Named {
     Rx,
     /// bytes per second sent on the machine's own interfaces
     Tx,
+    /// [Named::Rx] and [Named::Tx] together
+    Net,
+    /// bytes per second read from the machine's own disks
+    Read,
+    /// bytes per second written to the machine's own disks
+    Write,
+    /// degrees Celsius of the hottest sensor, unset without one
+    Temp,
+    /// the size of each filesystem on a disk, by mountpoint, device and
+    /// fstype; several may share one disk's space
+    VolumeBytes,
+    /// the fraction in use of each of [Named::VolumeBytes]
+    VolumeUsed,
     /// how many units, or launchd jobs, are active
     UnitsActive,
     /// each unit, or launchd job, that failed, by machine and name
@@ -46,16 +61,16 @@ pub enum Named {
     /// each registry service's unit as 1 in its current state and 0 in the
     /// others, by machine, name and state
     UnitState,
-    /// the last minute within a week each [Named::UnitState] was 0
+    /// the last minute each [Named::UnitState] was 0
     UnitLeft,
     /// 1 while a probe succeeds from the node in `prober`
     ProbeOk,
     ProbeSeconds,
-    /// the last minute within a week a probe succeeded
+    /// the last minute a probe succeeded
     ProbeLastOk,
-    /// the last minute within a week a probe failed
+    /// the last minute a probe failed
     ProbeLastFailed,
-    /// the first minute within a week a probe ran
+    /// the first minute a probe ran
     ProbeFirst,
     /// the earliest certificate expiry a probe was served, as any node sees
     /// it, by service, machine and target
@@ -64,11 +79,22 @@ pub enum Named {
     /// healthy, from the gauge on its machine, by service and machine
     Heartbeat,
     /// milliseconds the slowest of a service's probes took from each
-    /// prober; unset while one of them fails
+    /// prober, the median over the window; unset where one of them failed
+    /// for half of it
     Latency,
-    /// 0 while one of a service's probes fails from each prober, unset
-    /// while they all succeed or none ran
+    /// set where one of a service's probes failed from each prober, for a
+    /// minute or for half of a shorter window
     Failing,
+    /// the fraction of the window's scrapes a machine answered
+    UpShare,
+    /// the fraction of the window's probe runs, over every node, that
+    /// succeeded, by service and machine
+    ProbeShare,
+    /// the fraction of the window each registry service's unit was active,
+    /// by machine and name
+    UnitShare,
+    /// the median across probers of [Named::Latency], by service and machine
+    ServiceLatency,
     /// every alert firing, by its labels
     Firing,
     /// every alert pending or firing, by its labels and `alertstate`
@@ -78,11 +104,9 @@ pub enum Named {
 }
 
 impl Named {
-    pub const SNAPSHOT: [Self; 26] = [
+    /// what every tick asks, each answered from the last few samples alone
+    pub const TICK: [Self; 27] = [
         Self::Up,
-        Self::LastUp,
-        Self::LastDown,
-        Self::FirstScraped,
         Self::BootTime,
         Self::Uname,
         Self::Cores,
@@ -90,21 +114,36 @@ impl Named {
         Self::DiskBytes,
         Self::Cpu,
         Self::Mem,
+        Self::Swap,
         Self::Disk,
         Self::Load,
+        Self::Rx,
+        Self::Tx,
+        Self::Read,
+        Self::Write,
+        Self::Temp,
+        Self::VolumeBytes,
+        Self::VolumeUsed,
         Self::UnitsActive,
         Self::UnitsFailed,
         Self::FailedSince,
         Self::Stores,
         Self::UnitState,
-        Self::UnitLeft,
         Self::ProbeOk,
         Self::ProbeSeconds,
-        Self::ProbeLastOk,
-        Self::ProbeLastFailed,
-        Self::ProbeFirst,
         Self::CertExpiry,
         Self::Heartbeat,
+    ];
+
+    /// what tells since when a state holds, each a walk over all that
+    /// prometheus keeps
+    pub const HISTORY: [Self; 6] = [
+        Self::LastUp,
+        Self::LastDown,
+        Self::ProbeLastFailed,
+        Self::ProbeLastOk,
+        Self::ProbeFirst,
+        Self::UnitLeft,
     ];
 
     /// its name, which recorded answers are kept under
@@ -113,8 +152,8 @@ impl Named {
     }
 
     /// the PromQL of the series, narrowed to the label matchers in `on`
-    /// (`machine="lab"`, or nothing), over windows of `window` seconds where
-    /// it is a rate
+    /// (`machine="lab"`, or nothing). over a window of more than a minute, in
+    /// seconds, a gauge is its average; a rate is over a minute at least
     pub fn promql(self, registry: &Registry, on: &str, window: u64) -> String {
         let window = window.max(60);
         // a selector of `metric` with the matchers in `on` and those in `extra`
@@ -122,18 +161,31 @@ impl Named {
             let matchers: Vec<&str> = [on, extra].into_iter().filter(|m| !m.is_empty()).collect();
             format!("{metric}{{{}}}", matchers.join(", "))
         };
-        // the last minute within a week that `condition` held
-        let last = |condition: String| format!("max_over_time(timestamp({condition})[7d:1m])");
+        let gauge = |metric: &str, extra: &str| match window {
+            60 => sel(metric, extra),
+            _ => format!("avg_over_time({}[{window}s])", sel(metric, extra)),
+        };
+        // bytes per second over every device that matches
+        let bytes = |metric: &str, devices: &str| {
+            format!(
+                "sum by (machine) (rate({}[{window}s]))",
+                sel(metric, devices)
+            )
+        };
+        // the last minute that `condition` held: to the minute within a
+        // week, to a quarter of an hour in the rest of what is kept
+        let last = |condition: String| {
+            format!(
+                "max_over_time(timestamp({condition})[7d:1m]) or max_over_time(timestamp({condition})[{KEPT}:15m])"
+            )
+        };
         let units = units(registry);
+        let probe = "service, machine, prober";
 
         match self {
             Self::Up => sel("up", r#"job="node""#),
             Self::LastUp => last(format!("{} == 1", sel("up", r#"job="node""#))),
             Self::LastDown => last(format!("{} == 0", sel("up", r#"job="node""#))),
-            Self::FirstScraped => format!(
-                "min_over_time(timestamp({})[7d:1m])",
-                sel("up", r#"job="node""#)
-            ),
             Self::BootTime => sel("node_boot_time_seconds", ""),
             // a machine's hardware as last scraped, so one that is off
             // still shows it
@@ -163,29 +215,55 @@ impl Named {
             // wired and compressed
             Self::Mem => format!(
                 "(1 - {} / {}) or (({} - {} + {} + {}) / {})",
-                sel("node_memory_MemAvailable_bytes", ""),
-                sel("node_memory_MemTotal_bytes", ""),
-                sel("node_memory_internal_bytes", ""),
-                sel("node_memory_purgeable_bytes", ""),
-                sel("node_memory_wired_bytes", ""),
-                sel("node_memory_compressed_bytes", ""),
-                sel("node_memory_total_bytes", "")
+                gauge("node_memory_MemAvailable_bytes", ""),
+                gauge("node_memory_MemTotal_bytes", ""),
+                gauge("node_memory_internal_bytes", ""),
+                gauge("node_memory_purgeable_bytes", ""),
+                gauge("node_memory_wired_bytes", ""),
+                gauge("node_memory_compressed_bytes", ""),
+                gauge("node_memory_total_bytes", "")
+            ),
+            // darwin's swap files come and go with what they hold, and a mac
+            // that needs none has a total of 0
+            Self::Swap => format!(
+                "(1 - {} / ({} > 0)) or ({} / ({} > 0))",
+                gauge("node_memory_SwapFree_bytes", ""),
+                gauge("node_memory_SwapTotal_bytes", ""),
+                gauge("node_memory_swap_used_bytes", ""),
+                gauge("node_memory_swap_total_bytes", "")
             ),
             // on darwin, / is the system volume, whose container's free
             // space is the data volume's too
             Self::Disk => format!(
                 "1 - {} / {}",
-                sel("node_filesystem_avail_bytes", r#"mountpoint="/""#),
-                sel("node_filesystem_size_bytes", r#"mountpoint="/""#)
+                gauge("node_filesystem_avail_bytes", r#"mountpoint="/""#),
+                gauge("node_filesystem_size_bytes", r#"mountpoint="/""#)
             ),
-            Self::Load => sel("node_load1", ""),
-            Self::Rx => format!(
-                "sum by (machine) (rate({}[{window}s]))",
-                sel("node_network_receive_bytes_total", OWN_INTERFACES)
+            Self::Load => gauge("node_load1", ""),
+            Self::Rx => bytes("node_network_receive_bytes_total", OWN_INTERFACES),
+            Self::Tx => bytes("node_network_transmit_bytes_total", OWN_INTERFACES),
+            Self::Net => format!(
+                "{} + {}",
+                bytes("node_network_receive_bytes_total", OWN_INTERFACES),
+                bytes("node_network_transmit_bytes_total", OWN_INTERFACES)
             ),
-            Self::Tx => format!(
-                "sum by (machine) (rate({}[{window}s]))",
-                sel("node_network_transmit_bytes_total", OWN_INTERFACES)
+            Self::Read => bytes("node_disk_read_bytes_total", OWN_DISKS),
+            Self::Write => bytes("node_disk_written_bytes_total", OWN_DISKS),
+            // a sensor that is not there reads 0 or less, or something no
+            // machine survives
+            Self::Temp => format!(
+                "max by (machine) (({} or {}) > 0 < 125)",
+                gauge("node_hwmon_temp_celsius", ""),
+                gauge("node_thermal_temperature_celsius", SENSORS)
+            ),
+            Self::VolumeBytes => format!(
+                "{} {NOT_AN_IMAGE}",
+                sel("node_filesystem_size_bytes", VOLUMES)
+            ),
+            Self::VolumeUsed => format!(
+                "(1 - {} / {}) {NOT_AN_IMAGE}",
+                sel("node_filesystem_avail_bytes", VOLUMES),
+                sel("node_filesystem_size_bytes", VOLUMES)
             ),
             Self::UnitsActive => format!(
                 "count by (machine) ({} == 1) or count by (machine) ({} == 0)",
@@ -205,21 +283,44 @@ impl Named {
             Self::ProbeSeconds => sel("probe_duration_seconds", ""),
             Self::ProbeLastOk => last(format!("{} == 1", sel("probe_success", ""))),
             Self::ProbeLastFailed => last(format!("{} == 0", sel("probe_success", ""))),
-            Self::ProbeFirst => format!(
-                "min_over_time(timestamp({})[7d:1m])",
-                sel("probe_success", "")
-            ),
+            Self::ProbeFirst => {
+                let ran = format!("timestamp({})", sel("probe_success", ""));
+                format!("min_over_time({ran}[{KEPT}:15m]) or min_over_time({ran}[7d:1m])")
+            }
             Self::CertExpiry => format!(
                 "min by (service, machine, target) ({})",
                 sel("probe_ssl_earliest_cert_expiry", "")
             ),
             Self::Heartbeat => heartbeats(registry, &sel),
             Self::Latency => format!(
-                "max by (prober) ({}) * 1000 unless on (prober) (min by (prober) ({}) == 0)",
-                sel("probe_duration_seconds", ""),
+                "max by ({probe}) ({}) * 1000 unless min by ({probe}) ({}) < 0.5",
+                typical_seconds(&sel, window),
+                gauge("probe_success", "")
+            ),
+            // probes run every 15 seconds, so three of them in a row are not
+            // a minute and four are
+            Self::Failing => format!(
+                "min by ({probe}) ({}) < {:.6}",
+                gauge("probe_success", ""),
+                1.0 - (50.0 / window as f64).min(0.5)
+            ),
+            Self::UpShare => format!("avg_over_time({}[{window}s])", sel("up", r#"job="node""#)),
+            Self::ProbeShare => format!(
+                "sum by (service, machine) (sum_over_time({0}[{window}s])) / sum by (service, machine) (count_over_time({0}[{window}s]))",
                 sel("probe_success", "")
             ),
-            Self::Failing => format!("min by (prober) ({}) == 0", sel("probe_success", "")),
+            Self::UnitShare => format!(
+                r#"avg_over_time({}[{window}s]) or 1 - avg_over_time({}[{window}s])"#,
+                sel(
+                    "node_systemd_unit_state",
+                    &format!(r#"{units}, state="active""#)
+                ),
+                sel("phoebe_launchd_job_failed", &units)
+            ),
+            Self::ServiceLatency => format!(
+                "quantile by (service, machine) (0.5, {})",
+                Self::Latency.promql(registry, on, window)
+            ),
             Self::Firing => sel("ALERTS", r#"alertstate="firing""#),
             Self::Alerts => sel("ALERTS", ""),
             Self::FiredWithin => format!(
@@ -234,6 +335,36 @@ impl Named {
 /// the tunnels, bridges and container links whose bytes also cross a
 /// physical interface
 const OWN_INTERFACES: &str = r#"device!~"lo[0-9]*|veth.*|docker.*|br-.*|virbr.*|podman.*|cni.*|tailscale.*|utun.*|awdl.*|llw.*|bridge.*|gif.*|stf.*|anpi.*|ap[0-9]+""#;
+
+/// the disks whose traffic is the machine's own: not the mappings and arrays
+/// whose bytes also cross a disk below them, and on darwin not the images,
+/// whose bytes also cross the internal disk, disk0
+const OWN_DISKS: &str = r#"device!~"dm-.*|md.*|loop.*|ram.*|zram.*|nbd.*|sr.*|disk[1-9][0-9]*""#;
+
+/// every sensor but those apple silicon calibrates the others by, which
+/// always read the same
+const SENSORS: &str = r#"sensor!~".*tcal.*""#;
+
+/// filesystems on a disk that hold what stays: not what a machine boots,
+/// recovers or updates from, and not what darwin mounts for itself
+const VOLUMES: &str = r#"fstype=~"ext[234]|xfs|btrfs|zfs|bcachefs|f2fs|jfs|apfs|hfs|ntfs3?|fuseblk|exfat|vfat", mountpoint!~"/(boot|efi)(/.*)?|/nix/store|/private/var/.*|/System/Volumes/.*|/Volumes/(Recovery|msu-target.*|tmp-mount.*)""#;
+
+/// leaves out the read-only filesystems of darwin, which are disk images,
+/// but for the system volume
+const NOT_AN_IMAGE: &str = r#"unless on (machine, device, mountpoint) node_filesystem_readonly{fstype=~"apfs|hfs", mountpoint!="/"} == 1"#;
+
+/// all that prometheus keeps
+const KEPT: &str = "90d";
+
+/// how long a probe typically took over the window. the median, so that a few
+/// that ran into their timeout do not show
+fn typical_seconds(sel: &impl Fn(&str, &str) -> String, window: u64) -> String {
+    let seconds = sel("probe_duration_seconds", "");
+    match window {
+        60 => seconds,
+        _ => format!("quantile_over_time(0.5, {seconds}[{window}s])"),
+    }
+}
 
 /// `name=~"<every registry unit>"`
 fn units(registry: &Registry) -> String {

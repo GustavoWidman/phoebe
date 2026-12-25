@@ -7,7 +7,10 @@ use axum::{
 };
 use serde::{Deserialize, Deserializer, de::Error};
 
-use super::wire::{Hostname, Metric, ServiceId, Subject};
+use super::{
+    grid::Grid,
+    wire::{Hostname, Ms, ServiceId, Subject},
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 pub enum Range {
@@ -19,6 +22,8 @@ pub enum Range {
     Day,
     #[serde(rename = "7d")]
     Week,
+    #[serde(rename = "30d")]
+    Month,
 }
 
 impl Range {
@@ -29,25 +34,82 @@ impl Range {
             Self::SixHours => 6 * HOUR,
             Self::Day => 24 * HOUR,
             Self::Week => 7 * 24 * HOUR,
+            Self::Month => 30 * 24 * HOUR,
         }
     }
 }
 
-/// `GET /api/series?of=machine:<name>|service:<machine>/<name>&metric=&range=[&node=]`
+/// `GET /api/charts?of=fleet|machine:<name>|service:<machine>/<name>` with
+/// `&range=`, or `&from=&to=` in epoch milliseconds
 #[derive(Clone, Debug, PartialEq, Deserialize)]
-pub struct SeriesQuery {
-    #[serde(deserialize_with = "subject")]
+#[serde(try_from = "ChartsParams")]
+pub struct ChartsQuery {
     pub of: Subject,
-    pub metric: Metric,
-    pub range: Range,
-    /// for a service's latency: from this node alone, rather than the band
-    /// across all of them
-    pub node: Option<Hostname>,
+    pub window: Window,
+}
+
+/// the stretch of time a chart covers
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Window {
+    /// the last this long
+    Last(Range),
+    Between(Ms, Ms),
+}
+
+#[derive(Deserialize)]
+struct ChartsParams {
+    #[serde(deserialize_with = "subject")]
+    of: Subject,
+    range: Option<Range>,
+    from: Option<Ms>,
+    to: Option<Ms>,
+}
+
+impl TryFrom<ChartsParams> for ChartsQuery {
+    type Error = &'static str;
+
+    fn try_from(params: ChartsParams) -> Result<Self, Self::Error> {
+        let window = match (params.range, params.from, params.to) {
+            (Some(range), None, None) => Window::Last(range),
+            (None, Some(from), Some(to)) => Window::Between(from, to),
+            _ => return Err("give either `range`, or both `from` and `to`"),
+        };
+        Ok(Self {
+            of: params.of,
+            window,
+        })
+    }
+}
+
+impl Window {
+    const SHORTEST: i64 = 5 * 60_000;
+    const LONGEST: i64 = 90 * 24 * 3_600_000;
+    /// how far ahead of the server a browser's clock may run
+    const AHEAD: i64 = 60_000;
+
+    /// the points it holds when `now` is the last moment measured
+    pub fn grid(self, now: i64) -> Result<Grid, Refusal> {
+        let (from, to) = match self {
+            Self::Last(range) => return Ok(Grid::last(range.ms(), now)),
+            Self::Between(Ms(from), Ms(to)) => (from, to),
+        };
+        let invalid = |reason: &str| Err(Refusal::Invalid(reason.into()));
+        // the edges are the browser's to choose, so their difference may not fit
+        match to.checked_sub(from) {
+            _ if to > now.saturating_add(Self::AHEAD) => invalid("`to` is in the future"),
+            Some(span) if span < Self::SHORTEST => {
+                invalid("`from` is at least 5 minutes before `to`")
+            }
+            Some(span) if span <= Self::LONGEST => Ok(Grid::between(from, to.min(now))),
+            _ => invalid("`from` is at most 90 days before `to`"),
+        }
+    }
 }
 
 fn subject<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Subject, D::Error> {
     let of = String::deserialize(deserializer)?;
     match of.split_once(':') {
+        None if of == "fleet" => Ok(Subject::Fleet),
         Some(("machine", name)) => Ok(Subject::Machine(Hostname::from(name))),
         Some(("service", path)) => ServiceId::parse(path).map(Subject::Service).ok_or_else(|| {
             D::Error::custom(format!(
@@ -55,7 +117,7 @@ fn subject<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Subject, D::Err
             ))
         }),
         _ => Err(D::Error::custom(format!(
-            "`of` is machine:<name> or service:<machine>/<name>, not {of}"
+            "`of` is fleet, machine:<name> or service:<machine>/<name>, not {of}"
         ))),
     }
 }
@@ -126,7 +188,7 @@ impl AlertsQuery {
 /// why a request has no answer
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refusal {
-    /// it asks for something that cannot exist, such as a machine's latency
+    /// it asks for something that cannot exist, such as a time to come
     Invalid(String),
     /// it names something the fleet does not have
     Missing(String),

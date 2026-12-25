@@ -34,7 +34,7 @@ async fn record() {
     let now = now();
     let day = Recorded::DAY;
 
-    for series in Named::SNAPSHOT {
+    for series in Named::TICK.into_iter().chain(Named::HISTORY) {
         let promql = series.promql(registry, "", 60);
         let body = live.prometheus.query_body(&promql).await.unwrap();
         write(&format!("prometheus/{}.json", series.name()), &body);

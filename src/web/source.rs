@@ -4,13 +4,13 @@
 use std::sync::Arc;
 
 use futures_util::{StreamExt, stream::BoxStream};
-use tokio::sync::watch;
 
 use super::{
+    feed::Feed,
     fixture::Fixture,
     live::Live,
-    query::{AlertsQuery, LogPageQuery, LogQuery, Refusal, SeriesQuery},
-    wire::{Alert, AlertDetail, AlertId, LogEvent, LogPage, Series, Snapshot},
+    query::{AlertsQuery, ChartsQuery, LogPageQuery, LogQuery, Refusal},
+    wire::{Alert, AlertDetail, AlertId, Charts, LogEvent, LogPage, Trends},
 };
 
 #[derive(Clone)]
@@ -20,18 +20,25 @@ pub enum Source {
 }
 
 impl Source {
-    /// the fleet as it is now, changed whenever it changes
-    pub fn fleet(&self) -> watch::Receiver<Arc<Snapshot>> {
+    /// the fleet as every open stream shows it
+    pub fn feed(&self) -> &Arc<Feed> {
         match self {
-            Self::Fixture(fixture) => fixture.fleet(),
-            Self::Live(live) => live.fleet(),
+            Self::Fixture(fixture) => fixture.feed(),
+            Self::Live(live) => live.feed(),
         }
     }
 
-    pub async fn series(&self, query: &SeriesQuery) -> Result<Series, Refusal> {
+    pub async fn trends(&self) -> Result<Arc<Trends>, Refusal> {
         match self {
-            Self::Fixture(fixture) => fixture.series(query),
-            Self::Live(live) => live.series(query).await,
+            Self::Fixture(fixture) => Ok(Arc::new(fixture.trends())),
+            Self::Live(live) => live.trends().await,
+        }
+    }
+
+    pub async fn charts(&self, query: &ChartsQuery) -> Result<Arc<Charts>, Refusal> {
+        match self {
+            Self::Fixture(fixture) => fixture.charts(query).map(Arc::new),
+            Self::Live(live) => live.charts(query).await,
         }
     }
 

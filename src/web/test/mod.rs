@@ -1,6 +1,7 @@
 mod access;
 mod connector;
 mod contract;
+mod feed;
 mod fixture;
 mod push;
 mod ready;
