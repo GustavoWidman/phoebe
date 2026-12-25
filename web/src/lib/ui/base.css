@@ -27,7 +27,8 @@ html {
 		--gutter: 204px;
 		--aside: 248px;
 		--gap: 20px;
-		--pad: 20px;
+		/* a phone held sideways has its camera on one side */
+		--pad: max(20px, env(safe-area-inset-left), env(safe-area-inset-right));
 	}
 }
 html {
