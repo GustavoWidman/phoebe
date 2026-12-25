@@ -1,6 +1,7 @@
 <!--
 	The log: its rows, of which only the ones near the screen are drawn. New lines come in at the
-	top while the reader is there, and wait above it while they are further down.
+	top while the reader is there, and wait above it while they are further down or have a line open
+	beside it.
 -->
 <script lang="ts">
 	import { untrack } from 'svelte';
@@ -17,7 +18,7 @@
 	let {
 		feed,
 		folded,
-		still = false,
+		paused = false,
 		moment = null,
 		marks = null,
 		opened = null,
@@ -27,8 +28,8 @@
 	}: {
 		feed: Feed;
 		folded: boolean;
-		/** nothing moves: lines that arrive wait to be asked for */
-		still?: boolean;
+		/** the reader does not follow the log: lines that arrive are not even mentioned */
+		paused?: boolean;
 		/** the moment in the past the lines are around */
 		moment?: Ms | null;
 		marks?: RegExp | null;
@@ -99,7 +100,7 @@
 	});
 
 	/** the newest line is on screen: the reader watches the log rather than reads it */
-	const watching = $derived(top < 8 && !still);
+	const watching = $derived(top < 8 && !paused && (viewport.phone || opened === null));
 	$effect(() => feed.reading(!watching));
 
 	$effect(() => {
@@ -158,7 +159,7 @@
 </script>
 
 <div class="list" bind:this={box} role="log" aria-label="Log lines" aria-live="off">
-	{#if feed.held.length && !still}
+	{#if feed.held.length && !paused}
 		<button class="held" type="button" onclick={release}>
 			{count(feed.held.length, 'new line')}
 		</button>
