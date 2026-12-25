@@ -9,13 +9,12 @@ use std::sync::{Arc, Mutex};
 use futures_util::Stream;
 use tokio::sync::broadcast;
 
-use super::wire::{Change, HeartbeatState, Service, Snapshot, StreamEvent};
+use super::wire::{Change, Service, Snapshot, StreamEvent};
 
 /// how many events a browser may fall behind before it is sent the whole
 /// fleet again: about eight minutes of them
 const BEHIND: usize = 64;
 
-/// one event, ready to send
 #[derive(Clone, Debug)]
 pub struct Frame {
     pub kind: &'static str,
@@ -40,15 +39,14 @@ impl Frame {
 
 pub struct Feed {
     published: Mutex<Published>,
-    /// sent to with `published` locked, so whoever subscribes with it locked
-    /// gets exactly the events after the snapshot it holds
-    events: broadcast::Sender<Frame>,
 }
 
+/// one lock over what is known and what is sent, so that whoever joins gets
+/// exactly the events after the snapshot it is given
 struct Published {
     snapshot: Arc<Snapshot>,
-    /// `snapshot` as an event, made for the first browser that needs it
     fleet: Option<Frame>,
+    events: broadcast::Sender<Frame>,
 }
 
 impl Feed {
@@ -57,12 +55,11 @@ impl Feed {
             published: Mutex::new(Published {
                 snapshot: Arc::new(snapshot),
                 fleet: None,
+                events: broadcast::Sender::new(BEHIND),
             }),
-            events: broadcast::Sender::new(BEHIND),
         })
     }
 
-    /// what was last published
     #[cfg(test)]
     pub fn snapshot(&self) -> Arc<Snapshot> {
         self.published.lock().unwrap().snapshot.clone()
@@ -73,24 +70,27 @@ impl Feed {
         let mut published = self.published.lock().unwrap();
         // no receiver is no error: the next browser gets the whole fleet
         if let Some(change) = change(&published.snapshot, &snapshot) {
-            let _ = self.events.send(Frame::of(&StreamEvent::Change(change)));
+            let _ = published
+                .events
+                .send(Frame::of(&StreamEvent::Change(change)));
         }
         let pulse = StreamEvent::Pulse(snapshot.pulse.clone());
-        let _ = self.events.send(Frame::of(&pulse));
-        *published = Published {
-            snapshot: Arc::new(snapshot),
-            fleet: None,
-        };
+        let _ = published.events.send(Frame::of(&pulse));
+        published.snapshot = Arc::new(snapshot);
+        published.fleet = None;
     }
 
     fn join(&self) -> (Frame, broadcast::Receiver<Frame>) {
         let mut published = self.published.lock().unwrap();
-        let events = self.events.subscribe();
-        let Published { snapshot, fleet } = &mut *published;
+        let Published {
+            snapshot,
+            fleet,
+            events,
+        } = &mut *published;
         let fleet = fleet
             .get_or_insert_with(|| Frame::of(&StreamEvent::Fleet(Snapshot::clone(snapshot))))
             .clone();
-        (fleet, events)
+        (fleet, events.subscribe())
     }
 
     /// the whole fleet, then every event published after it
@@ -114,7 +114,6 @@ impl Feed {
     }
 }
 
-/// what of `next` differs from `last`, unless nothing does
 fn change(last: &Snapshot, next: &Snapshot) -> Option<Change> {
     let change = Change {
         nodes: (last.nodes != next.nodes).then(|| next.nodes.clone()),
@@ -138,13 +137,12 @@ fn change(last: &Snapshot, next: &Snapshot) -> Option<Change> {
 /// whether two services are one in every way but the moment it was healthy,
 /// which moves all the time
 fn same(last: &Service, next: &Service) -> bool {
-    let beat = |service: &Service| -> Option<(String, i64, HeartbeatState)> {
-        let beat = service.heartbeat.as_ref()?;
-        Some((beat.metric.clone(), beat.within_ms, beat.state))
+    let still = |service: &Service| {
+        let mut service = service.clone();
+        if let Some(beat) = &mut service.heartbeat {
+            beat.healthy_at = None;
+        }
+        service
     };
-    last.name == next.name
-        && last.machine == next.machine
-        && last.unit == next.unit
-        && last.probes == next.probes
-        && beat(last) == beat(next)
+    still(last) == still(next)
 }
