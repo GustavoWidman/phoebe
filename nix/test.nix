@@ -446,10 +446,11 @@ in
         assert summaries[("ghost", "agent")] == "ghost on agent is missing ghost_healthy_timestamp_seconds", summaries
         assert summaries[("ghost", "node1")] == "ghost on node1 is missing ghost_healthy_timestamp_seconds", summaries
 
-        # the logs name each ghost by its machine, and node2 runs none
+        # the log is narrowed to a unit on a machine, and to none of a machine
+        # the fleet does not have
         for machine in ["agent", "node1"]:
-            api(node1, f"/api/logs?service={machine}/ghost&limit=1")
-        status = node1.succeed("browser curl '/api/logs?service=node2/ghost' -o /dev/null -w '%{http_code}'")
+            api(node1, f"/api/logs?machine={machine}&unit=ghost.service&limit=1")
+        status = node1.succeed("browser curl '/api/logs?machine=node3' -o /dev/null -w '%{http_code}'")
         assert status == "404", status
 
         # the push is titled with the summary as it was when it was sent
