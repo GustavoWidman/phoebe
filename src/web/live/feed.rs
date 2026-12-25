@@ -17,7 +17,7 @@ use super::{
     prometheus::{self, Labels},
 };
 use crate::web::{
-    query::{LineId, LogAroundQuery, LogPageQuery, LogQuery, Order, Pick, Refusal},
+    query::{LineId, LogAroundQuery, LogPageQuery, LogQuery, Order, Pattern, Pick, Refusal},
     wire::{Hostname, Level, LogContext, LogLine, LogPage, LogSource, Ms},
 };
 
@@ -287,8 +287,29 @@ fn upto() -> i64 {
 }
 
 impl Live {
+    /// the lines a query wants, checked against the registry, and its regular
+    /// expressions by Loki, which reads fewer than the regex crate does
+    pub(super) async fn plan(&self, query: &LogQuery) -> Result<Plan, Refusal> {
+        for term in &query.q.0 {
+            let Pattern::Regex(pattern) = &term.pattern else {
+                continue;
+            };
+            let asked = [("query", logs::read_expression(pattern))];
+            let answer = tokio::time::timeout(PATIENCE, self.loki.get("query", &asked)).await;
+            // what else is wrong with Loki, the question itself comes across
+            if let Ok(Err(Failure::Refused(reason))) = answer {
+                let reason = reason.rsplit("error parsing regexp: ").next();
+                return Err(Refusal::Invalid(format!(
+                    "/{pattern}/ is not a regular expression loki can read: {}",
+                    reason.unwrap_or_default()
+                )));
+            }
+        }
+        logs::plan(&self.registry, query)
+    }
+
     pub async fn logs(&self, query: &LogPageQuery) -> Result<LogPage, Refusal> {
-        let plan = logs::plan(&self.registry, &query.lines)?;
+        let plan = self.plan(&query.lines).await?;
         let limit = query.limit.clamp(1, LogPageQuery::MAX_LIMIT);
         let floor = (now() * MS - HISTORY).max(query.from.map_or(0, |from| from.0 * MS));
         let mut end = query.to.map_or_else(upto, |to| (to.0 * MS).min(upto()));

@@ -19,7 +19,7 @@ use super::{HISTORY, MS, Walk};
 use crate::web::{
     live::{
         LOCAL, Live,
-        logs::{self, Plan},
+        logs::Plan,
         loki::{Direction, Entry, Failure, Loki, Tailed},
         now,
     },
@@ -201,7 +201,7 @@ impl Live {
         &self,
         query: &LogTailQuery,
     ) -> Result<impl Stream<Item = LogEvent> + Send + use<>, Refusal> {
-        let plan = logs::plan(&self.registry, &query.lines)?;
+        let plan = self.plan(&query.lines).await?;
         let after = query.after.as_deref().map(LineId::parse).transpose()?;
         // one buffered event at a time: a browser that reads slowly holds
         // back the reading of the store, not this server's memory

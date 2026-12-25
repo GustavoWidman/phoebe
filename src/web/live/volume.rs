@@ -5,7 +5,7 @@ use futures_util::future::try_join_all;
 use super::{
     Live,
     feed::MS,
-    logs::{self, Plan, counted_level},
+    logs::{Plan, counted_level},
     loki::Failure,
     now, prometheus,
 };
@@ -29,7 +29,7 @@ impl Live {
     /// counts lines by level over each of the buckets, asking only for those
     /// it did not count before or that can still change
     pub async fn log_volume(&self, query: &LogVolumeQuery) -> Result<LogVolume, Refusal> {
-        let plan = logs::plan(&self.registry, &query.lines)?;
+        let plan = self.plan(&query.lines).await?;
         let grid = query.buckets(now())?;
         let which = (query.lines.clone(), query.window.moves_on(), grid.step);
         let tape = self.volumes.of(which);
