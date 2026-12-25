@@ -2,7 +2,7 @@
 //! one place PromQL is written: the rest of the source names a [Named] series and
 //! the labels to narrow it to
 
-use super::registry::Registry;
+use super::registry::{HeartbeatEntry, Registry};
 
 /// a series and the PromQL behind it. every tick asks for all of
 /// [Named::TICK] at once; [Named::HISTORY] is asked in the background, to
@@ -91,6 +91,9 @@ pub enum Named {
     /// the fraction of the window each registry service's unit was active,
     /// by machine and name
     UnitShare,
+    /// the fraction of the window each registry service's heartbeat was on
+    /// time, by service and machine; unset while its machine does not answer
+    BeatShare,
     /// the median across probers of [Named::Latency], by service and machine
     ServiceLatency,
     /// a sample of every alert at each evaluation of the window that fired
@@ -291,7 +294,20 @@ impl Named {
                 "min by (service, machine, target) ({})",
                 sel("probe_ssl_earliest_cert_expiry", "")
             ),
-            Self::Heartbeat => heartbeats(registry, &sel),
+            Self::Heartbeat => heartbeats(registry, |machine, heartbeat| {
+                format!("max by (machine) ({})", sel(&heartbeat.metric, machine))
+            }),
+            // a gauge that went missing from a machine that answers is late.
+            // before the service had one, nothing was measured
+            Self::BeatShare => heartbeats(registry, |machine, heartbeat| {
+                let gauge = sel(&heartbeat.metric, machine);
+                let up = sel("up", &format!(r#"job="node", {machine}"#));
+                let every = (window / 30).max(60);
+                format!(
+                    "avg_over_time((time() - max by (machine) ({gauge}) <= bool {} or 0 * (max by (machine) (last_over_time({gauge}[1d])) and max by (machine) ({up} == 1)))[{window}s:{every}s])",
+                    heartbeat.within
+                )
+            }),
             Self::Latency => format!(
                 "max by ({probe}) ({}) * 1000 unless min by ({probe}) ({}) < 0.5",
                 typical_seconds(&sel, window),
@@ -381,14 +397,15 @@ fn unit_state(sel: &impl Fn(&str, &str) -> String, units: &str) -> String {
     )
 }
 
-/// each heartbeat's gauge on its machine, labelled with its service
-fn heartbeats(registry: &Registry, sel: &impl Fn(&str, &str) -> String) -> String {
+/// what `of` asks of each heartbeat, given its machine's matcher, labelled
+/// with its service
+fn heartbeats(registry: &Registry, of: impl Fn(&str, &HeartbeatEntry) -> String) -> String {
     let each: Vec<String> = registry
         .heartbeats()
         .map(|(id, heartbeat)| {
             format!(
-                r#"label_replace(max by (machine) ({}), "service", {}, "", "")"#,
-                sel(&heartbeat.metric, &matcher("machine", &id.machine.0)),
+                r#"label_replace({}, "service", {}, "", "")"#,
+                of(&matcher("machine", &id.machine.0), heartbeat),
                 quote(&id.name.0)
             )
         })

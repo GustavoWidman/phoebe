@@ -280,7 +280,7 @@ async fn trends_are_every_machine_and_service_on_one_grid() {
     // lavalink has a unit and no probes, norn neither
     let lavalink = named(&trends["services"], "lavalink");
     assert_eq!(last(lavalink, "up"), Some(0.0));
-    assert_eq!(last(named(&trends["services"], "norn"), "up"), None);
+    assert_eq!(last(named(&trends["services"], "norn"), "up"), Some(1.0));
 }
 
 #[tokio::test]

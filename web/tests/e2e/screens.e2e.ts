@@ -37,6 +37,14 @@ test('a service shows how long it takes from every node, and who cannot reach it
 	await expect(main).toContainText('blog.r3dlust.com');
 });
 
+test('a service that only sends a heartbeat has a history of it', async ({ page, fleet }) => {
+	const at = Math.round(fleet.now / 1000) - 4 * 3600;
+	await page.goto(`/machines/oracle-1/services/norn?at=${at}`);
+	const main = page.getByRole('main');
+	await expect(main).toContainText('Heartbeat on time100%');
+	await expect(main).not.toContainText('Not measured');
+});
+
 test('a notification opens the alert, how it went and the log around it', async ({
 	page,
 	fleet

@@ -655,8 +655,8 @@ pub struct ServiceTrend {
     pub name: ServiceName,
     pub machine: Hostname,
     /// the fraction of its probes' runs, over every node, that succeeded;
-    /// for a service without probes, the fraction of the time its unit was
-    /// active
+    /// for a service without probes, the fraction of the time its heartbeat
+    /// was on time, or that its unit was active where it has none
     pub up: Vec<Option<f64>>,
     /// milliseconds, the median across the nodes that reach it
     pub latency: Vec<Option<f64>>,

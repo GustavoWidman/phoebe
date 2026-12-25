@@ -94,6 +94,13 @@ export interface Verdict {
 	since: Ms | null;
 }
 
+/** what tells how a service did over time, and how its share of good time is said */
+export function evidence(s: Service): { of: string; good: string; bad: string } {
+	if (s.probes.length) return { of: 'Checks passed', good: 'passed', bad: 'of checks failed' };
+	if (s.heartbeat) return { of: 'Heartbeat on time', good: 'on time', bad: 'of the time silent' };
+	return { of: 'Unit running', good: 'running', bad: 'of the time not running' };
+}
+
 export function serviceVerdict(s: Service): Verdict & { title: string } {
 	/** `title` is the same said where the service is not already named */
 	const verdict = (health: Health, since: Ms | null, say: string, title = '') => ({

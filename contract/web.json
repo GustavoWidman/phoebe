@@ -1430,9 +1430,9 @@
         "name": "norn",
         "machine": "oracle-1",
         "up": [
-          null,
-          null,
-          null
+          1.0,
+          1.0,
+          1.0
         ],
         "latency": [
           null,
@@ -1444,9 +1444,9 @@
         "name": "norn",
         "machine": "oracle-2",
         "up": [
-          null,
-          null,
-          null
+          1.0,
+          1.0,
+          1.0
         ],
         "latency": [
           null,

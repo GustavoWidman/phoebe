@@ -13,7 +13,7 @@
 	import { DAY, count, day, dur, latency, say, when } from '#lib/derive/format.ts';
 	import { at as valueAt, indexAt } from '#lib/derive/grid.ts';
 	import { measure } from '#lib/derive/measures.ts';
-	import { hostOf, targetName, type Health } from '#lib/derive/status.ts';
+	import { evidence, hostOf, targetName, type Health } from '#lib/derive/status.ts';
 	import Peek from '#lib/logs/Peek.svelte';
 	import AsOfNow from '#lib/time/AsOfNow.svelte';
 	import Axis from '#lib/time/Axis.svelte';
@@ -76,11 +76,9 @@
 	});
 	const read = (at: Ms) => {
 		const share = trend && history.trends ? valueAt(history.trends, trend.up, at) : null;
-		return share === null ? 'Not measured' : `${percent(share)} passed`;
+		return share === null ? 'Not measured' : `${percent(share)} ${watched.good}`;
 	};
-	const watched = $derived(
-		service.probes.length ? 'Checks passed' : service.heartbeat ? 'Heartbeat' : 'Unit running'
-	);
+	const watched = $derived(evidence(service));
 
 	const certs = $derived([
 		...new Map(
@@ -113,7 +111,7 @@
 		<div>
 			<Track short>
 				{#snippet name()}
-					{watched}<b class="m">{passed === null ? '–' : percent(passed)}</b>
+					{watched.of}<b class="m">{passed === null ? '–' : percent(passed)}</b>
 				{/snippet}
 				<Axis {read}>
 					<div class="checks"><Checks grid={history.trends} values={trend?.up ?? null} /></div>
