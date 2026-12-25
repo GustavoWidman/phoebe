@@ -140,6 +140,7 @@ pub struct Loki {
     http: reqwest::Client,
     /// `host:port`
     authority: String,
+    timeout: Duration,
     asking: Arc<Semaphore>,
 }
 
@@ -151,6 +152,7 @@ impl Loki {
                 .build()
                 .expect("a plain HTTP client always builds"),
             authority,
+            timeout,
             asking: Arc::new(Semaphore::new(AT_ONCE)),
         }
     }
@@ -240,8 +242,10 @@ impl Loki {
         logql: &str,
         start: i64,
     ) -> Result<impl Stream<Item = Tailed> + Send + use<>> {
-        let (socket, _) = tokio_tungstenite::connect_async(self.tail_request(logql, start)?)
+        let connecting = tokio_tungstenite::connect_async(self.tail_request(logql, start)?);
+        let (socket, _) = tokio::time::timeout(self.timeout, connecting)
             .await
+            .wrap_err_with(|| format!("{} did not open a tail in time", self.authority))?
             .wrap_err_with(|| format!("{} refused a tail", self.authority))?;
         // a stream that ends at the first error, as nothing follows one
         Ok(socket

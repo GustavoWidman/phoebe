@@ -1,11 +1,11 @@
 //! the log routes over a Loki that misbehaves as a real one can: it closes
-//! tails, leaves lines out of them, and gives up on long times
+//! tails, leaves lines out of them, gives up on long times, stalls and restarts
 
 use std::{
     collections::HashMap,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -44,6 +44,8 @@ struct Loki {
     patience: i64,
     tails: Vec<Tail>,
     opened: AtomicUsize,
+    /// takes connections and answers none
+    stalled: AtomicBool,
 }
 
 impl Loki {
@@ -74,6 +76,9 @@ impl Loki {
     }
 
     async fn serve(self: Arc<Self>, mut stream: TcpStream) {
+        if self.stalled.load(Ordering::SeqCst) {
+            return std::future::pending().await;
+        }
         let mut head = [0; 4_096];
         let len = stream.peek(&mut head).await.unwrap();
         let path = String::from_utf8_lossy(&head[..len])
@@ -155,6 +160,7 @@ fn loki(patience: i64, tails: Vec<Tail>) -> Arc<Loki> {
         patience,
         tails,
         opened: AtomicUsize::new(0),
+        stalled: AtomicBool::new(false),
     })
 }
 
@@ -240,6 +246,21 @@ async fn a_tail_sends_a_line_that_arrives_after_later_ones() {
         .await
         .unwrap();
     assert_eq!(first(tail, 1).await, ["slow"]);
+}
+
+/// with no answer to wait for, time passes at once
+#[tokio::test(start_paused = true)]
+async fn a_tail_is_not_waited_for_when_loki_stalls() {
+    let loki = loki(i64::MAX, Vec::new());
+    loki.stalled.store(true, Ordering::SeqCst);
+    let live = loki.live().await;
+    let query = LogTailQuery::default();
+    let opened = tokio::time::timeout(Duration::from_secs(15), live.tail(&query)).await;
+    let refused = opened.expect("an answer").err();
+    assert!(
+        matches!(refused, Some(Refusal::Unavailable(_))),
+        "{refused:?}"
+    );
 }
 
 #[tokio::test]
