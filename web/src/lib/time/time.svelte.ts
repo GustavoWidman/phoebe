@@ -49,8 +49,13 @@ class Time {
 		const by = Math.max(1000, this.#len / 1000);
 		return Math.floor(clock.now / by) * by;
 	});
+	/**
+	 * Where the window ends, unless that is still to come: a device whose clock is ahead learns
+	 * the time from the fleet after it opened a link to the past.
+	 */
+	#ended = $derived(this.#end !== null && this.#end < this.#edge ? this.#end : null);
 	#aim: Shown = $derived.by(() => {
-		const to = this.#end ?? this.#edge;
+		const to = this.#ended ?? this.#edge;
 		return { at: this.#at ?? to, from: to - this.#len, to };
 	});
 	/** the way from where a change found the window to where it takes it, 0 to 1 */
@@ -72,7 +77,7 @@ class Time {
 	});
 
 	/** the window asked for, whatever is still gliding: what there is to ask the server about */
-	window = $derived({ from: this.#aim.from, to: this.#aim.to, live: this.#end === null });
+	window = $derived({ from: this.#aim.from, to: this.#aim.to, live: this.#ended === null });
 	/** the length by name, unless the reader zoomed to one of their own */
 	length: Length | null = $derived(
 		(Object.keys(LENGTHS) as Length[]).find((k) => LENGTHS[k] === this.#len) ?? null
@@ -141,7 +146,7 @@ class Time {
 	/** follows the pointer: no glide, and the right edge of a live window is now */
 	drag(at: Ms) {
 		const { from, to } = this.#aim;
-		const live = this.#end === null && (to - at) / (to - from) < 0.012;
+		const live = this.#ended === null && (to - at) / (to - from) < 0.012;
 		this.#go({ at: live ? null : clamp(at, from, to) }, false);
 	}
 
