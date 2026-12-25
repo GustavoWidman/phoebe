@@ -53,7 +53,7 @@
 		padding: 0 16px 0 8px;
 		color: var(--ink2);
 	}
-	header > :global(time) {
+	header > :global(.small) {
 		margin-left: auto;
 	}
 	.device {
