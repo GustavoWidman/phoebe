@@ -258,6 +258,12 @@ in
         """what the node's app answers a browser signed in on it, over its socket"""
         return node.succeed(f"browser curl {shlex.quote(path)} -f {args}")
 
+    def logs(node, query, timeout=120):
+        """a page of the log from the node's app, which gives up on a loki that
+        gets no time to answer, as on a builder with other work"""
+        path = shlex.quote(f"/api/logs?{query}")
+        return json.loads(node.wait_until_succeeds(f"browser curl {path} -f", timeout=timeout))
+
     def snapshot(node):
         """the first snapshot the node's app streams"""
         # the stream never ends, so curl gives up on it, and fails, after 3 seconds
@@ -345,8 +351,9 @@ in
             + f"-d {shlex.quote(json.dumps(pushed))}"
         )
         logged(node1, "frame 39")
-        for query in ["", "&order=oldest"]:
-            page = json.loads(api(node1, "/api/logs?unit=trace.service" + query))
+        since = int(moment) // 1_000_000 - 60_000
+        for order in ["newest", "oldest"]:
+            page = logs(node1, f"unit=trace.service&from={since}&order={order}")
             assert [line["text"] for line in page["lines"]] == trace[::-1], page
 
     with subtest("lines logged while a loki is down reach it once it is back"):
@@ -463,7 +470,7 @@ in
         # the log is narrowed to a unit on a machine, and to none of a machine
         # the fleet does not have
         for machine in ["agent", "node1"]:
-            api(node1, f"/api/logs?machine={machine}&unit=ghost.service&limit=1")
+            logs(node1, f"machine={machine}&unit=ghost.service&limit=1")
         status = node1.succeed("browser curl '/api/logs?machine=node3' -o /dev/null -w '%{http_code}'")
         assert status == "404", status
 
