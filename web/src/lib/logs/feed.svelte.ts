@@ -5,6 +5,7 @@
  * the list are held back, so what they read stays where it is. The last filter's lines stay until
  * the new one is answered, or fails to be.
  */
+import { clock } from '#lib/data/clock.svelte.ts';
 import { get, Refused } from '#lib/data/http.ts';
 import { stream } from '#lib/data/stream.ts';
 import { ParseError, parseLogEvent, parseLogPage } from '#lib/wire/parse.ts';
@@ -48,6 +49,8 @@ export class Feed {
 	live = $state(false);
 	/** whether there are lines after the newest on the list, for one that ends in the past */
 	after = $state<'none' | 'more' | 'asking'>('none');
+	/** how far ahead of the filter's moment was looked */
+	#ahead: Ms = 0;
 
 	#ids = new Set<string>();
 	#before: string | null = null;
@@ -114,8 +117,8 @@ export class Feed {
 					if (abort.signal.aborted) return;
 					this.#ids = new Set(page.lines.map((l) => l.id));
 					this.lines = after ? [...this.#unseen(after.lines), ...page.lines] : page.lines;
-					this.after =
-						f.until === null || (after && after.lines.length < this.later) ? 'none' : 'more';
+					this.#ahead = after?.searched_to ?? f.until ?? 0;
+					this.after = f.until === null ? 'none' : this.#further();
 					this.held = [];
 					this.answers = f;
 					this.slow = false;
@@ -174,24 +177,32 @@ export class Feed {
 		this.#older(this.answers, this.#abort);
 	};
 
+	/** the lines after those on the list; a long quiet time takes more than one page to cross */
 	newer = async () => {
 		const abort = this.#abort;
 		if (this.after !== 'more' || !this.answers || !abort) return;
 		this.after = 'asking';
 		try {
-			const page = await get(
-				laterUrl(this.answers, this.lines[0]?.at ?? this.answers.until, this.page),
-				parseLogPage,
-				abort.signal
-			);
-			if (abort.signal.aborted) return;
-			const got = this.#unseen(page.lines);
-			this.lines = [...got, ...this.lines];
-			this.after = got.length && page.lines.length >= this.page ? 'more' : 'none';
+			for (let got: LogLine[] = []; !got.length && this.#further() === 'more';) {
+				const page = await get(
+					laterUrl(this.answers, this.#ahead, this.page),
+					parseLogPage,
+					abort.signal
+				);
+				if (abort.signal.aborted) return;
+				got = this.#unseen(page.lines);
+				this.lines = [...got, ...this.lines];
+				// a moment with more lines than a page is as far as this gets
+				this.#ahead = page.searched_to > this.#ahead ? page.searched_to : Infinity;
+			}
+			this.after = this.#further();
 		} catch {
 			if (!abort.signal.aborted) this.after = 'more';
 		}
 	};
+
+	/** the server looks a little past now, for clocks that run ahead, once nothing is left */
+	#further = () => (this.#ahead < clock.now ? 'more' : 'none');
 
 	#unseen(lines: LogLine[]) {
 		return lines.filter((l) => !this.#ids.has(l.id) && this.#ids.add(l.id));
