@@ -109,6 +109,11 @@ fn the_level_a_line_names_stands_in_for_info() {
         ("Error: it broke", Level::Error, "it broke"),
         ("warning: warning: it creaks", Level::Warn, "it creaks"),
         (
+            "ERROR [\u{3000}err] it broke",
+            Level::Error,
+            "[\u{3000}err] it broke",
+        ),
+        (
             "LOG:  checkpoint starting",
             Level::Info,
             "checkpoint starting",
@@ -411,6 +416,7 @@ fn whatever_a_line_holds_it_reads() {
         "2026-12-25 15:02:18.610|DEBUG   |CA ü      |7  |  é",
         "Fri Dec 25 15:02:18 2026 é[7]: <3> ü=\"",
         r#"é-1  | {"level":"info","msg":"ü"}"#,
+        "ERROR [\u{3000}err] é",
     ] {
         for (at, _) in line.char_indices() {
             for part in [&line[..at], &line[at..]] {
