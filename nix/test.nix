@@ -335,6 +335,20 @@ in
         for node in nodes:
             logged(node, "reaches-both")
 
+    with subtest("the lines of one moment read in the order they were written in"):
+        trace = [f"frame {n}" for n in range(40)]
+        moment = node1.succeed("date +%s%N").strip()
+        labels = {"machine": "agent", "unit": "trace.service", "level": "info"}
+        pushed = {"streams": [{"stream": labels, "values": [[moment, line] for line in trace]}]}
+        node1.succeed(
+            "curl -sf localhost:3100/loki/api/v1/push -H 'content-type: application/json' "
+            + f"-d {shlex.quote(json.dumps(pushed))}"
+        )
+        logged(node1, "frame 39")
+        for query in ["", "&order=oldest"]:
+            page = json.loads(api(node1, "/api/logs?unit=trace.service" + query))
+            assert [line["text"] for line in page["lines"]] == trace[::-1], page
+
     with subtest("lines logged while a loki is down reach it once it is back"):
         node2.systemctl("stop loki.service")
         agent.succeed("logger -t phoebe-test while-node2-was-down")

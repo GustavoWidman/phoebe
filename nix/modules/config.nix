@@ -409,6 +409,10 @@ let
       }
     ];
     frontend.address = "127.0.0.1";
+    # what joins a sharded query's answers sorts them by time alone, and
+    # shuffles the lines of one moment, a stack trace among them. a query is
+    # still split by the hour, and an hour would only be sharded past 600 MB
+    query_range.parallelise_shardable_queries = false;
     ingester.wal.disk_full_threshold = cfg.node.logsDiskLimit;
     compactor = {
       working_directory = "${dirs.loki}/compactor";
