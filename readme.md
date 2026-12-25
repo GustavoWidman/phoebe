@@ -600,11 +600,11 @@ the screens:
 a service, a unit's log, something that happened, or a time: `3:12`, `yesterday
 9:00`, `40m`.
 
-checks count as missed once they add up to a minute, or to 3% of a longer
-stretch. one probe lost on a busy path says nothing about the service behind
-it. the strip of checks, what happened and how a service stood in the past all
-read that from one place, `web/src/lib/derive/checks.ts`, so they can't tell
-three different stories.
+checks count as missed once they add up to a minute within half an hour, or to
+3% of a longer stretch where the window is a week or more. one probe lost on a
+busy path says nothing about the service behind it. the strip of checks, what
+happened and how a service stood in the past all read that from one place,
+`web/src/lib/derive/checks.ts`, so they can't tell three different stories.
 
 the app installs on a home screen as a violet crescent, and fills the screen
 there. it opens on the fleet as this device last saw it and corrects that once

@@ -58,3 +58,19 @@ test('every step of a failure counts, a stray loss near it does not', () => {
 	// a path that loses one in a hundred all day
 	expect(missed({ from, step_ms }, Array(240).fill(0.99))).not.toContain(true);
 });
+
+test('an hour tells of the same losses as a day', () => {
+	// one route of sixteen fails for the last 20 minutes, a minute and a quarter of checks
+	const hour = Array.from({ length: 240 }, (_, i) => (i >= 160 ? 0.9375 : 1));
+	const counted = missed({ from, step_ms: MINUTE / 4 }, hour);
+	expect(counted.indexOf(true)).toBe(160);
+	expect(counted.slice(160)).not.toContain(false);
+	expect(missed({ from, step_ms }, day({ 237: 0.9375, 238: 0.9375, 239: 0.9375 }))).toContain(true);
+	// a single lost check in the hour
+	expect(
+		missed(
+			{ from, step_ms: MINUTE / 4 },
+			hour.map((_, i) => (i === 100 ? 0 : 1))
+		)
+	).not.toContain(true);
+});
