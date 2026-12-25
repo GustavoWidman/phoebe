@@ -8,7 +8,7 @@
 	import { viewport } from '#lib/ui/viewport.svelte.ts';
 	import type { LogSource } from '#lib/wire/model.ts';
 	import { choose, picked, type Filter, type Pick } from './filter.ts';
-	import { lines, unitName } from './names.ts';
+	import { unitName } from './names.ts';
 
 	let {
 		filter,
@@ -31,8 +31,8 @@
 		name: string;
 		say: string;
 		note: string | null;
-		/** null while not known */
-		lines: number | null;
+		/** over the last day, whatever the window: it orders them, and is not shown */
+		lines: number;
 	}
 	const gather = (of: 'machine' | 'unit', from: readonly LogSource[]): Facet[] => {
 		const by = new Map<string, Facet>();
@@ -44,10 +44,10 @@
 				note: of === 'unit' && s.service && s.service !== unitName(name) ? s.service : null,
 				lines: 0
 			};
-			facet.lines! += s.lines;
+			facet.lines += s.lines;
 			by.set(name, facet);
 		}
-		return [...by.values()].sort((a, b) => b.lines! - a.lines!);
+		return [...by.values()].sort((a, b) => b.lines - a.lines);
 	};
 	/** the fleet's machines, whatever they wrote, and any other the log has lines of */
 	const machines = $derived.by(() => {
@@ -55,7 +55,7 @@
 		const all = fleet.machines.map(({ name }): Facet => {
 			const facet = wrote.get(name);
 			wrote.delete(name);
-			return facet ?? { name, say: name, note: null, lines: sources && 0 };
+			return facet ?? { name, say: name, note: null, lines: 0 };
 		});
 		return [...all, ...wrote.values()];
 	});
@@ -95,7 +95,6 @@
 			<span class="ell">{f.say}</span>
 			{#if f.note}<small class="ell">{f.note}</small>{/if}
 		</button>
-		<span class="m">{f.lines === null ? '' : lines(f.lines)}</span>
 		<button
 			class="hide"
 			type="button"
@@ -153,7 +152,6 @@
 		outline: 0;
 	}
 	li {
-		position: relative;
 		display: flex;
 		align-items: center;
 		height: 28px;
@@ -188,14 +186,7 @@
 		color: var(--mute);
 		font-size: 12px;
 	}
-	li > span {
-		padding: 0 8px;
-		color: var(--mute);
-		font-size: 12px;
-	}
 	.hide {
-		position: absolute;
-		right: 0;
 		height: 100%;
 		padding: 0 8px;
 		border-radius: 0 8px 8px 0;
@@ -210,9 +201,6 @@
 	.out .hide {
 		opacity: 1;
 	}
-	.out > span {
-		visibility: hidden;
-	}
 	.hide:focus-visible {
 		opacity: 1;
 		background: var(--bg2);
@@ -223,9 +211,6 @@
 		}
 		li:hover .hide {
 			opacity: 1;
-		}
-		li:hover > span {
-			visibility: hidden;
 		}
 		.hide:hover {
 			color: var(--ink);
@@ -242,8 +227,7 @@
 			width: 20px;
 			height: 20px;
 		}
-		small,
-		li > span {
+		small {
 			font-size: 14px;
 		}
 		input {
@@ -255,7 +239,6 @@
 			font-size: 16px;
 		}
 		.hide {
-			position: static;
 			padding: 0 12px;
 			color: var(--mute);
 			font-size: 14px;
