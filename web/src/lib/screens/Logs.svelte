@@ -555,9 +555,6 @@
 		.picks > :global(.choice),
 		.total {
 			flex: 1 0 100%;
-		}
-		.picks > :global(.choice),
-		.total {
 			margin-top: 8px;
 		}
 		.picks > :global(.choice > button) {
