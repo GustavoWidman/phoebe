@@ -95,6 +95,28 @@ test('the log narrows to machines, units and levels', async ({ page, fleet: _ },
 	await expect(log(page).locator('[data-id]:not([data-level=error])')).toHaveCount(0);
 });
 
+test('what narrows the log reads whole on every phone', async ({ page, fleet: _ }, info) => {
+	test.skip(info.project.name === 'desktop', 'the phone alone folds them into buttons');
+	for (const width of [320, 360, 390]) {
+		await page.setViewportSize({ width, height: 700 });
+		for (const [query, names] of [
+			['', ['Machine', 'Unit']],
+			['?machine=oracle-1,oracle-2&unit=sshd.service,rspamd.service', ['2 machines', '2 units']]
+		] as const) {
+			await page.goto(`/logs${query}`);
+			for (const name of names) {
+				const words = page.getByRole('button', { name, exact: true }).locator('span');
+				await expect(words).toBeVisible();
+				expect(await words.evaluate((e) => e.scrollWidth - e.clientWidth)).toBe(0);
+			}
+			const total = page.getByText(/^[\d,]+ lines$/);
+			await expect(total).toBeVisible();
+			// on one line
+			expect((await total.boundingBox())!.height).toBe(20);
+		}
+	}
+});
+
 test('no count stands beside a machine that the total of the window belies', async ({
 	page,
 	fleet: _
@@ -129,10 +151,7 @@ test('the log follows what is written, and holds still while one reads', async (
 	await expect(first).not.toHaveAttribute('data-id', held!, { timeout: 20_000 });
 });
 
-test('lines that arrive while one is open wait behind a button', async ({
-	page,
-	fleet
-}, info) => {
+test('lines that arrive while one is open wait behind a button', async ({ page, fleet }, info) => {
 	test.skip(info.project.name === 'phone', 'an open line covers the log there');
 	await page.goto('/logs');
 	const first = lines(page).first();

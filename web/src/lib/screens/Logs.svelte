@@ -459,12 +459,6 @@
 		}
 	}
 
-	/* the narrowest phones show what is chosen rather than that one may choose */
-	@media (max-width: 380px) {
-		.picks .chip > :global(svg) {
-			display: none;
-		}
-	}
 	@media (max-width: 760px) {
 		.page {
 			--over: calc(44px + var(--top) + 52px);
@@ -514,6 +508,10 @@
 			background: var(--ink);
 			color: var(--bg);
 		}
+		/* what is chosen takes the room of the sign that one may choose */
+		.on > :global(svg) {
+			display: none;
+		}
 		.histogram {
 			height: 44px;
 			margin-top: 12px;
@@ -534,6 +532,34 @@
 		}
 		.none {
 			inset: 300px 0 auto;
+		}
+	}
+	@media (max-width: 380px) {
+		.picks .chip > :global(svg) {
+			display: none;
+		}
+	}
+	/* the levels and the count have a row of their own where they do not fit beside the rest */
+	@media (max-width: 350px) {
+		.picks,
+		.switches {
+			flex-wrap: wrap;
+			justify-content: flex-start;
+			row-gap: 0;
+		}
+		.picks > :global(.choice),
+		.total {
+			flex: 1 0 100%;
+		}
+		.picks > :global(.choice),
+		.total {
+			margin-top: 8px;
+		}
+		.picks > :global(.choice > button) {
+			flex: 1;
+		}
+		.none {
+			top: 320px;
 		}
 	}
 </style>
