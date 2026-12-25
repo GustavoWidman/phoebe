@@ -31,14 +31,11 @@ const DAY: i64 = 24 * HOUR;
 const HISTORY: i64 = 30 * DAY;
 /// how long a page looks for lines before it answers with what it has
 const PATIENCE: Duration = Duration::from_millis(1_500);
-/// the longest time asked for at once
 const WIDEST: i64 = 7 * DAY;
 /// a time this short that Loki cannot answer for is not worth splitting
 const NARROWEST: i64 = 60_000 * MS;
-/// how old the list of sources gets
 pub const SOURCES_EVERY: Duration = Duration::from_secs(300);
 
-/// the list of sources, and when it was counted
 pub type Kept = tokio::sync::Mutex<Option<(Instant, Arc<Vec<LogSource>>)>>;
 
 impl From<Failure> for Refusal {
@@ -50,7 +47,6 @@ impl From<Failure> for Refusal {
     }
 }
 
-/// a stretch of time read whole
 struct Stretch {
     /// newest first; lines of one moment from one stream in the reverse of
     /// the order they were written in
@@ -103,7 +99,12 @@ async fn stretch(
     Ok(Stretch { entries, from })
 }
 
-/// the lines of a page and where the next one starts
+/// how many entries to ask for to be left with `lines`: some say nothing, or
+/// turn out to be of another level, once they are read
+fn enough_for(lines: usize) -> usize {
+    lines + lines / 4 + 20
+}
+
 struct Look {
     lines: Vec<(i64, LogLine)>,
     /// every line from here on was looked at
@@ -133,10 +134,9 @@ async fn look_back(
             break;
         }
         let start = (look.from - window).max(floor);
-        // some lines are left out once they are read
         let wanted = limit + 1 - look.lines.len();
         let asked = Instant::now();
-        let answer = stretch(loki, &queries, start, look.from, wanted + wanted / 4 + 20);
+        let answer = stretch(loki, &queries, start, look.from, enough_for(wanted));
         let answer = match look.from < end {
             // with something to show already, no wait outlasts the patience
             // by much
@@ -322,7 +322,7 @@ impl Live {
         while from < end && lines.len() < n && begun.elapsed() < PATIENCE {
             let to = (from + window).min(end);
             let (entries, reached) =
-                look_ahead(&self.loki, &queries, from, to, n + n / 4 + 20).await?;
+                look_ahead(&self.loki, &queries, from, to, enough_for(n)).await?;
             let read = entries.iter().filter_map(|entry| entry.log_line());
             lines.extend(read.filter(|line| plan.wants(line.level)));
             from = reached;
@@ -343,7 +343,6 @@ impl Live {
         Ok(sources)
     }
 
-    /// counts the sources again every [SOURCES_EVERY]
     pub async fn keep_sources(self: Arc<Self>) {
         loop {
             match self.count_sources().await {

@@ -18,7 +18,7 @@ use crate::web::{
 /// a minute, the step a state's history is known at
 const MINUTE: i64 = 60_000;
 /// how long an answer stands in for one that did not come
-const KEEP: i64 = 60_000;
+pub const KEEP: i64 = 60_000;
 /// how much less or more of a volume is in use before it shows, which is as
 /// fine as it is rounded
 const VOLUME_STEP: f64 = 0.001;
@@ -31,7 +31,6 @@ pub struct Answers {
 
 #[derive(Clone, Debug)]
 struct Answer {
-    /// when it was asked
     at: i64,
     samples: Vec<Sample>,
 }
@@ -104,7 +103,6 @@ pub struct Memory {
     /// whether each machine answers
     machines: BTreeMap<Hostname, Held<bool>>,
     booted: BTreeMap<Hostname, i64>,
-    /// each machine's hardware as last scraped
     hardware: BTreeMap<Hostname, Hardware>,
     /// that a unit failed, by machine and unit
     failed: BTreeMap<(Hostname, String), Held<bool>>,
@@ -127,7 +125,6 @@ impl Memory {
     }
 }
 
-/// what one tick knows
 pub struct Tick<'a> {
     pub registry: &'a Registry,
     pub now: i64,
@@ -410,7 +407,6 @@ impl Tick<'_> {
         }
     }
 
-    /// the unit of a service, on a machine that is `up` or not
     fn unit(&self, memory: &mut Memory, id: &ServiceId, name: &str, up: bool) -> UnitStatus {
         let measured = self
             .answers
@@ -536,7 +532,6 @@ fn disk(device: &str, fstype: &str) -> String {
     device[..end.unwrap_or(device.len())].to_owned()
 }
 
-/// a machine's hardware, if all of it was answered
 fn hardware(answers: &Answers, name: &str) -> Option<Hardware> {
     let on = [("machine", name)];
     let arch = answers
