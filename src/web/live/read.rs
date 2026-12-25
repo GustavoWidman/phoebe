@@ -516,6 +516,20 @@ impl Head<'_> {
             self.named.as_ref()?;
             place(&["error", "err", "error.message", "fields.error"])
         })?;
+        // a line another program passed on names two: the worse one stands,
+        // and the other is kept
+        if let Some(at) = level
+            && let Some(own) = level_named(&found[at].1)
+            && let Some((named, word)) = &mut self.named
+            && own != *named
+        {
+            let mut other = found[at].1.clone();
+            if own < *named {
+                *named = own;
+                std::mem::swap(word, &mut other);
+            }
+            self.field("level", &other);
+        }
         let mut message = String::new();
         for (at, (key, value)) in found.into_iter().enumerate() {
             if at == text {

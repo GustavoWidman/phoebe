@@ -264,7 +264,7 @@ fn reads(line: &str) -> Level {
 }
 
 /// where a line can name its level, `LEVEL` standing for the name
-const PLACES: [&str; 44] = [
+const PLACES: [&str; 46] = [
     "LEVEL it broke",
     "LEVEL: it broke",
     "LEVEL:\tit broke",
@@ -308,6 +308,8 @@ const PLACES: [&str; 44] = [
     r#"time=2026-12-25T15:02:18-03:00 level=LEVEL msg="it broke""#,
     r#"2026-12-25T18:02:18Z msg="it \"broke\" there" lvl="LEVEL""#,
     r#"web-1  | loglevel=LEVEL msg=broke"#,
+    r#"INFO level=LEVEL msg="it broke""#,
+    r#"2026-12-25T18:02:18Z [info] level=LEVEL msg="it broke""#,
     r#"ts=1798221738 caller=a.go:7 severity=LEVEL err="it broke""#,
 ];
 
