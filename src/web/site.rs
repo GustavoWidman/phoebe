@@ -4,6 +4,7 @@
 
 use std::{
     convert::Infallible,
+    error::Error as _,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -22,7 +23,7 @@ use axum::{
 };
 use futures_util::{Stream, StreamExt, stream::BoxStream};
 use log::warn;
-use serde::Serialize;
+use serde::{Serialize, de::DeserializeOwned};
 use tower_http::{
     compression::CompressionLayer,
     services::{ServeDir, ServeFile},
@@ -297,6 +298,26 @@ fn is_loopback(host: &str) -> bool {
             .is_ok_and(|address| address.is_loopback())
 }
 
+/// what a request asks for in its query. one that cannot be read is answered
+/// with the reason alone, which the app shows to whoever typed it
+struct Asked<T>(T);
+
+impl<T: DeserializeOwned, S: Send + Sync> FromRequestParts<S> for Asked<T> {
+    type Rejection = (StatusCode, String);
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        match Query::from_request_parts(parts, state).await {
+            Ok(Query(asked)) => Ok(Self(asked)),
+            Err(rejection) => {
+                let reason = rejection
+                    .source()
+                    .map_or_else(|| rejection.body_text(), ToString::to_string);
+                Err((rejection.status(), reason))
+            }
+        }
+    }
+}
+
 /// the whole fleet on connect, then what changes and the numbers of every
 /// scrape, until the session ends
 async fn stream(signed: Signed, State(app): State<Shared>) -> Response {
@@ -308,26 +329,26 @@ async fn stream(signed: Signed, State(app): State<Shared>) -> Response {
     ))
 }
 
-async fn trends(_: Signed, State(app): State<Shared>, Query(window): Query<Window>) -> Response {
+async fn trends(_: Signed, State(app): State<Shared>, Asked(window): Asked<Window>) -> Response {
     app.source.trends(window).await.map(Json).into_response()
 }
 
 async fn latency(
     _: Signed,
     State(app): State<Shared>,
-    Query(query): Query<LatencyQuery>,
+    Asked(query): Asked<LatencyQuery>,
 ) -> Response {
     app.source.latency(&query).await.map(Json).into_response()
 }
 
-async fn logs(_: Signed, State(app): State<Shared>, Query(query): Query<LogPageQuery>) -> Response {
+async fn logs(_: Signed, State(app): State<Shared>, Asked(query): Asked<LogPageQuery>) -> Response {
     app.source.logs(&query).await.map(Json).into_response()
 }
 
 async fn tail(
     signed: Signed,
     State(app): State<Shared>,
-    Query(query): Query<LogTailQuery>,
+    Asked(query): Asked<LogTailQuery>,
 ) -> Response {
     match app.source.tail(&query).await {
         Ok(lines) => events(expiring(
@@ -342,7 +363,7 @@ async fn tail(
 async fn logs_around(
     _: Signed,
     State(app): State<Shared>,
-    Query(query): Query<LogAroundQuery>,
+    Asked(query): Asked<LogAroundQuery>,
 ) -> Response {
     app.source
         .logs_around(&query)
@@ -354,7 +375,7 @@ async fn logs_around(
 async fn log_volume(
     _: Signed,
     State(app): State<Shared>,
-    Query(query): Query<LogVolumeQuery>,
+    Asked(query): Asked<LogVolumeQuery>,
 ) -> Response {
     app.source
         .log_volume(&query)
@@ -373,7 +394,7 @@ async fn log_sources(_: Signed, State(app): State<Shared>) -> Response {
 async fn alerts(
     _: Signed,
     State(app): State<Shared>,
-    Query(query): Query<AlertsQuery>,
+    Asked(query): Asked<AlertsQuery>,
 ) -> Response {
     Json(app.source.alerts(query)).into_response()
 }
