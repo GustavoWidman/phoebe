@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import type { Hostname, TimelineEntry } from '#lib/wire/types.ts';
+import type { Hostname, TimelineEntry } from '#lib/wire/model.ts';
 import { events } from './timeline.ts';
 
 const h = (s: string) => s as Hostname;
@@ -20,9 +20,9 @@ test('a run of one kind across the nodes reads as one event', () => {
 		{ kind: 'resolved', at: at(903), node: h('altar') }
 	];
 	expect(events(entries, 4)).toEqual([
-		{ at: at(0), dot: 'off', text: 'Pending on oracle-1, then lab' },
-		{ at: at(60), dot: 'bad', text: 'Fires on oracle-1, then the 3 other nodes' },
-		{ at: at(90), dot: 'off', text: 'Notification sent by oracle-2' },
-		{ at: at(900), dot: 'ok', text: 'Resolved on all 4 nodes' }
+		{ at: at(0), health: null, text: 'Pending on oracle-1, then lab' },
+		{ at: at(60), health: 'bad', text: 'Fires on oracle-1, then the 3 other nodes' },
+		{ at: at(90), health: null, text: 'Notification sent by oracle-2' },
+		{ at: at(900), health: 'ok', text: 'Resolved on all 4 nodes' }
 	]);
 });
