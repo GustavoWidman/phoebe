@@ -1,5 +1,7 @@
 //! `GET /api/logs/volume`: how many lines there are over time, by level
 
+use std::time::Duration;
+
 use futures_util::future::try_join_all;
 
 use super::{
@@ -8,6 +10,7 @@ use super::{
     logs::{Plan, counted_level},
     loki::Failure,
     now, prometheus,
+    tape::Tape,
 };
 use crate::web::{
     grid::Grid,
@@ -25,34 +28,72 @@ const LATE: i64 = 5 * 60_000;
 /// Loki's patience, and what was counted before one that does stays known
 const AT_ONCE: i64 = 2 * 24 * 3_600_000;
 
+/// how long the counts at `step` stand before they are made again, for the
+/// lines a machine that was cut off sends once it is back, however late. a
+/// month of them takes Loki half a minute, a day less than a second
+fn stand(step: i64) -> Duration {
+    Duration::from_millis(step.clamp(CLOSE, 3_600_000) as u64)
+}
+
 impl Live {
     /// counts lines by level over each of the buckets, asking only for those
     /// it did not count before or that can still change
     pub async fn log_volume(&self, query: &LogVolumeQuery) -> Result<LogVolume, Refusal> {
         let plan = self.plan(&query.lines).await?;
         let grid = query.buckets(now())?;
-        let which = (query.lines.clone(), query.window.moves_on(), grid.step);
-        let tape = self.volumes.of(which);
+        let key = (query.lines.clone(), query.window.moves_on(), grid.step);
+        let tape = self.volumes.of(key);
         let mut tape = tape.lock().await;
         tape.forget(now() - LATE - grid.step);
-        for part in tape.missing(&grid, (AT_ONCE / grid.step).max(1) as usize) {
-            tape.learn(self.count(&plan, &part).await?);
-        }
+        self.bring_up(&mut tape, &plan, &grid).await?;
         Ok(tape.on(&grid))
     }
 
+    async fn bring_up(
+        &self,
+        tape: &mut Tape<LogVolume>,
+        plan: &Plan,
+        grid: &Grid,
+    ) -> Result<(), Failure> {
+        for part in tape.missing(grid, (AT_ONCE / grid.step).max(1) as usize) {
+            tape.learn(self.count(plan, &part).await?);
+        }
+        Ok(())
+    }
+
     /// keeps the volume of every line at hand, over every range a browser
-    /// can name
+    /// can name, and drops the others that no longer [stand]
     pub async fn count_all(&self) {
+        let mut steps = Vec::new();
         for range in Range::ALL {
             let query = LogVolumeQuery {
                 lines: LogQuery::default(),
                 window: Window::Last(range),
             };
-            if let Err(refusal) = self.log_volume(&query).await {
+            steps.extend(query.buckets(now()).map(|grid| grid.step));
+            if let Err(refusal) = self.count_ahead(&query).await {
                 log::warn!("the volume of the logs stays as it was: {refusal:?}");
             }
         }
+        self.volumes.retain(|(lines, moves_on, step), age| {
+            let everything = *moves_on && *lines == LogQuery::default();
+            age < stand(*step) || (everything && steps.contains(step))
+        });
+    }
+
+    async fn count_ahead(&self, query: &LogVolumeQuery) -> Result<(), Refusal> {
+        let grid = query.buckets(now())?;
+        let key = (query.lines.clone(), query.window.moves_on(), grid.step);
+        if !self.volumes.due(&key, stand(grid.step)) {
+            self.log_volume(query).await?;
+            return Ok(());
+        }
+        // beside the one kept, which readers go on with meanwhile
+        let plan = self.plan(&query.lines).await?;
+        let mut tape = Tape::default();
+        self.bring_up(&mut tape, &plan, &grid).await?;
+        self.volumes.replace(&key, tape);
+        Ok(())
     }
 
     /// up to a day a line counts at the level it names itself, as a page

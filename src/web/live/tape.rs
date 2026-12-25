@@ -2,7 +2,12 @@
 //! does not change, so a window that moves on, back or out only asks for the
 //! points it adds
 
-use std::sync::{Arc, Mutex};
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use tokio::time::Instant;
 
 use crate::web::{
     grid::Grid,
@@ -181,8 +186,14 @@ fn join<T: Strip>(mut strip: T, mut later: T) -> T {
 /// for that and asks the store nothing
 type Shared<T> = Arc<tokio::sync::Mutex<Tape<T>>>;
 
+struct Kept<K, T> {
+    key: K,
+    since: Instant,
+    tape: Shared<T>,
+}
+
 /// the tapes last asked for, the latest at the end
-pub struct Tapes<K, T>(Mutex<Vec<(K, Shared<T>)>>);
+pub struct Tapes<K, T>(Mutex<Vec<Kept<K, T>>>);
 
 impl<K, T> Default for Tapes<K, T> {
     fn default() -> Self {
@@ -195,13 +206,43 @@ impl<K: PartialEq, T> Tapes<K, T> {
 
     pub fn of(&self, key: K) -> Shared<T> {
         let mut tapes = self.0.lock().unwrap();
-        let (key, tape) = match tapes.iter().position(|(of, _)| *of == key) {
+        let kept = match tapes.iter().position(|kept| kept.key == key) {
             Some(at) => tapes.remove(at),
-            None => (key, Shared::default()),
+            None => Kept {
+                key,
+                since: Instant::now(),
+                tape: Shared::default(),
+            },
         };
-        tapes.push((key, tape.clone()));
+        let tape = kept.tape.clone();
+        tapes.push(kept);
         let old = tapes.len().saturating_sub(Self::MOST);
         tapes.drain(..old);
         tape
+    }
+
+    /// whether the tape of `key` is older than `most`. it counts as new from
+    /// then on, so that who asks replaces it once, or tries to
+    pub fn due(&self, key: &K, most: Duration) -> bool {
+        let mut tapes = self.0.lock().unwrap();
+        let kept = tapes.iter_mut().find(|kept| kept.key == *key);
+        let Some(kept) = kept.filter(|kept| kept.since.elapsed() >= most) else {
+            return false;
+        };
+        kept.since = Instant::now();
+        true
+    }
+
+    pub fn replace(&self, key: &K, tape: Tape<T>) {
+        let mut tapes = self.0.lock().unwrap();
+        if let Some(kept) = tapes.iter_mut().find(|kept| kept.key == *key) {
+            kept.tape = Arc::new(tokio::sync::Mutex::new(tape));
+        }
+    }
+
+    /// drops the tapes that `stays` does not hold for, by their key and age
+    pub fn retain(&self, stays: impl Fn(&K, Duration) -> bool) {
+        let mut tapes = self.0.lock().unwrap();
+        tapes.retain(|kept| stays(&kept.key, kept.since.elapsed()));
     }
 }

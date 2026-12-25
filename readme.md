@@ -430,11 +430,14 @@ and the fields beside it by name. empty lines are dropped, and one that carries
 on the line before it, like a stack trace, is marked so the app folds it under
 that one.
 
-how many lines there are over time comes in at most 120 buckets on round
-times, by level. those are kept like the trends are, and counted again only
-while late lines can still arrive, 5 minutes after a bucket ends. up to a day
-at a time, a line counts at the level it names itself, as long as it names it
-with a word: pino's `50` and klog's `E` count as the journal filed them, and
+how many lines there are over time comes in at most 120 buckets on round times,
+by level. those are kept like the trends are, and a bucket is counted again
+until 5 minutes after it ends, as lines come in a little late. a machine that
+was cut off sends its backlog when it is back, however late, so everything kept
+is counted again in the background too: such lines are in the chart within
+about a quarter of an hour, or an hour in one longer than a day. up to a day at
+a time, a line counts at the level it names itself, as long as it names it with
+a word: pino's `50` and klog's `E` count as the journal filed them, and
 searching for the level still finds them. for longer than a day every line
 counts at the one the journal gave it, because reading a month of text to find
 out is more than loki has patience for.
