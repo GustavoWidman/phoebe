@@ -7,8 +7,8 @@
 	import { count, dur, hm, sameDay, when } from '#lib/derive/format.ts';
 	import { LANES, type LaneName } from '#lib/derive/measures.ts';
 	import type { Moment } from '#lib/derive/moments.ts';
-	import { byPresence, endOf, problems, type Health } from '#lib/derive/status.ts';
-	import { fleetStood } from '#lib/derive/stood.ts';
+	import { endOf, problems, type Health } from '#lib/derive/status.ts';
+	import { fleetStood, machineStood } from '#lib/derive/stood.ts';
 	import { watch } from '#lib/derive/watch.ts';
 	import DialCell from '#lib/fleet/DialCell.svelte';
 	import Rests from '#lib/fleet/Rests.svelte';
@@ -23,6 +23,7 @@
 	import Glyph from '#lib/ui/Glyph.svelte';
 	import { pref } from '#lib/ui/prefs.svelte.ts';
 	import { viewport } from '#lib/ui/viewport.svelte.ts';
+	import type { Machine } from '#lib/wire/model.ts';
 
 	const VIEWS = [
 		['dials', 'Dials'],
@@ -33,8 +34,13 @@
 	const view = pref('view', ['dials', 'tracks', 'table'], 'dials');
 	const lane = pref('lane', LANE_NAMES, 'cpu');
 
-	const there = $derived(byPresence(fleet.machines).filter((m) => m.state.kind !== 'resting'));
-	const resting = $derived(fleet.machines.filter((m) => m.state.kind === 'resting'));
+	/** the moment the page is laid out for: it follows once the reader lets go, so nothing moves under a drag */
+	const settled = $derived(history.at);
+	const rests = (m: Machine) =>
+		(settled === null ? m.state : machineStood(m, history.trends, history.machine(m.name), settled))
+			.kind === 'resting';
+	const there = $derived(fleet.machines.filter((m) => !rests(m)));
+	const resting = $derived(fleet.machines.filter(rests));
 	const wrong = $derived(problems(fleet));
 
 	let had = new Set<string>();
@@ -99,41 +105,45 @@
 		sameDay(m.from, time.past ?? clock.minute) ? hm(m.from) : when(m.from, clock.minute);
 </script>
 
-<div class="page">
+<div class="page" class:then={time.past !== null}>
 	<div class="top">
 		<header>
 			<Glyph is={verdict.health} size={18} />
 			<h1>{verdict.title}</h1>
 			<p>{verdict.say}</p>
 		</header>
-		<div class="look">
-			{#if time.past !== null}
-				{#each near as m (m.key)}
-					<button type="button" onclick={() => visit(m)}>
-						<Glyph is={m.health} size={10} /><span class="ell">{m.title} at {at(m)}</span>
-					</button>
-				{/each}
-			{:else}
-				{#each watched.slice(0, 3) as w (w.key)}
-					<a href={w.href}><Glyph is={w.health} size={10} /><span class="ell">{w.say}</span></a>
-				{/each}
-			{/if}
+		<div class="fold" class:shut={viewport.phone && settled !== null}>
+			<div class="look">
+				{#if time.past !== null && !viewport.phone}
+					{#each near as m (m.key)}
+						<button type="button" onclick={() => visit(m)}>
+							<Glyph is={m.health} size={10} /><span class="ell">{m.title} at {at(m)}</span>
+						</button>
+					{/each}
+				{:else}
+					{#each watched.slice(0, 3) as w (w.key)}
+						<a href={w.href}><Glyph is={w.health} size={10} /><span class="ell">{w.say}</span></a>
+					{/each}
+				{/if}
+			</div>
 		</div>
 	</div>
 
-	{#if time.past === null && wrong.length > 1}
-		<ul class="wrong">
-			{#each wrong as p (p.key)}
-				<li>
-					<a href={p.href}>
-						<Glyph is={p.health} />
-						<b class="ell">{p.title}</b>
-						{#if p.where}<span>{p.where}</span>{/if}
-						{#if p.since !== null}<time>{dur(clock.minute - p.since)}</time>{/if}
-					</a>
-				</li>
-			{/each}
-		</ul>
+	{#if wrong.length > 1}
+		<div class="fold" class:shut={settled !== null} inert={time.past !== null}>
+			<ul class="wrong">
+				{#each wrong as p (p.key)}
+					<li>
+						<a href={p.href}>
+							<Glyph is={p.health} />
+							<b class="ell">{p.title}</b>
+							{#if p.where}<span>{p.where}</span>{/if}
+							{#if p.since !== null}<time>{dur(clock.minute - p.since)}</time>{/if}
+						</a>
+					</li>
+				{/each}
+			</ul>
+		</div>
 	{/if}
 
 	<div class="bar">
@@ -181,7 +191,7 @@
 		</section>
 		<aside>
 			<div class="bar"><h2>What happened</h2></div>
-			<Happened />
+			<Happened most={viewport.phone ? 5 : 14} />
 		</aside>
 	</div>
 </div>
@@ -219,9 +229,27 @@
 		font-size: 13px;
 		line-height: 20px;
 	}
+	/* what is said of now alone: it keeps its room while the moment is dragged, then folds away */
+	.fold {
+		display: grid;
+		grid-template-rows: 1fr;
+		transition: grid-template-rows 0.2s;
+	}
+	.shut {
+		grid-template-rows: 0fr;
+	}
+	.then .wrong {
+		visibility: hidden;
+	}
 	.wrong {
-		margin-bottom: 20px;
-		border-bottom: 1px solid var(--rule);
+		min-height: 0;
+		overflow: hidden;
+	}
+	.wrong::after {
+		content: '';
+		display: block;
+		height: 20px;
+		border-top: 1px solid var(--rule);
 	}
 	.wrong a {
 		display: flex;
@@ -280,10 +308,18 @@
 			display: block;
 			padding: 4px 0 8px;
 		}
+		.then h1 {
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
+		}
+		.then .look {
+			visibility: hidden;
+		}
 		.look {
 			min-height: 0;
-			margin-top: 6px;
 			gap: 0;
+			overflow: hidden;
 		}
 		.look > * {
 			width: 100%;
