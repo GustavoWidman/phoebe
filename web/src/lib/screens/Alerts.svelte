@@ -3,26 +3,19 @@
 	import { onMount } from 'svelte';
 	import Bar from '#lib/alerts/Bar.svelte';
 	import Track from '#lib/charts/Track.svelte';
-	import { Ask } from '#lib/data/ask.svelte.ts';
 	import { clock } from '#lib/data/clock.svelte.ts';
-	import { fleet } from '#lib/data/fleet.svelte.ts';
-	import { alertsUrl } from '#lib/data/http.ts';
+	import { history } from '#lib/data/history.svelte.ts';
 	import { count, dayName, dur, hm, sameDay, when } from '#lib/derive/format.ts';
 	import { incidents, repeats, type Incident } from '#lib/derive/incidents.ts';
 	import { alertTitle, endOf, gravity } from '#lib/derive/status.ts';
+	import { router } from '#lib/router.svelte.ts';
 	import Range from '#lib/time/Range.svelte';
 	import { LENGTHS, time } from '#lib/time/time.svelte.ts';
 	import Glyph from '#lib/ui/Glyph.svelte';
 	import Title from '#lib/ui/Title.svelte';
 	import { viewport } from '#lib/ui/viewport.svelte.ts';
-	import { parseAlerts } from '#lib/wire/parse.ts';
 
-	const month = new Ask(() => alertsUrl('30d'), parseAlerts, { every: () => 60_000 });
-	const all = $derived.by(() => {
-		const known = new Set(fleet.alerts.map((a) => a.id));
-		const older = (month.value ?? []).filter((a) => !known.has(a.id));
-		return incidents([...fleet.alerts, ...older], clock.minute);
-	});
+	const all = $derived(incidents(history.alerts, clock.minute));
 	const firing = $derived(all.filter((i) => i.to === null));
 	const over = $derived(repeats(all.filter((i) => i.to !== null)));
 
@@ -31,7 +24,7 @@
 		const { past, length } = time;
 		if (past !== null || !length || LENGTHS[length] >= LENGTHS['30d']) return;
 		const back = time.keep();
-		time.over('30d');
+		time.over('30d', router.nav.how !== 'load');
 		return () => {
 			if (time.past === null && time.length === '30d') back();
 		};
@@ -102,8 +95,10 @@
 		{/if}
 		{@render row(times)}
 	{:else}
-		{#if month.value}<p class="mute">Nothing fired.</p>{:else if month.failed}<p class="mute">
-				{month.failed}
+		{#if history.month?.value}<p class="mute">Nothing fired.</p>{:else if history.month?.failed}<p
+				class="mute"
+			>
+				{history.month.failed}
 			</p>{/if}
 	{/each}
 </div>

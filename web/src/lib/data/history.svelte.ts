@@ -26,6 +26,8 @@ import { recall, remember } from './remember.ts';
 
 /** how long the window must hold still before it is asked for */
 const SETTLED = 220;
+/** how long a screen waits for all of the first answers before it shows what there is */
+const PATIENCE = 1500;
 /** the points of a window, which its spans are rounded to */
 const POINTS = 240;
 
@@ -36,14 +38,20 @@ export class History {
 	at = $state<Ms | null>(null);
 	#remembered = $state.raw<Trends | null>(recall('trends'));
 	#trends: Ask<Trends> | null = $state.raw(null);
-	#alerts: Ask<Alert[]> | null = $state.raw(null);
+	/** the alerts of the last 30 days, as last asked */
+	month: Ask<Alert[]> | null = $state.raw(null);
 	#volume: Ask<LogVolume> | null = $state.raw(null);
 
 	trends: Trends | null = $derived(this.#trends?.value ?? this.#remembered);
 	volume: LogVolume | null = $derived(this.#volume?.value ?? null);
-	/** what fired in the window or still does; the stream knows the last day's first */
+	#waited = $state(false);
+	/** what the machines measured is known, or taking too long to wait for */
+	measured = $derived(this.trends !== null || !!this.#trends?.settled || this.#waited);
+	/** so is all that `moments` come from, so that they show together */
+	told = $derived(this.#waited || (!!this.#trends?.settled && !!this.#volume?.settled));
+	/** what fired in the last month; the stream knows the last day's first */
 	alerts: readonly Alert[] = $derived.by(() => {
-		const asked = this.#alerts?.value;
+		const asked = this.month?.value;
 		if (!asked) return fleet.alerts;
 		const known = new Set(fleet.alerts.map((a) => a.id));
 		return [...fleet.alerts, ...asked.filter((a) => !known.has(a.id))];
@@ -95,6 +103,7 @@ export class History {
 
 	/** follows the window; call it where effects may run */
 	follow() {
+		setTimeout(() => (this.#waited = true), PATIENCE);
 		$effect(() => {
 			const { from, to, live } = time.window;
 			const length = time.length;
@@ -126,17 +135,8 @@ export class History {
 		const every = () => Math.max(30_000, ms(this.span) / POINTS);
 		this.#trends = new Ask(() => trendsUrl(this.span), parseTrends, { every, like });
 		this.#volume = new Ask(() => volumeUrl(ALL, this.span), parseLogVolume, { every, like });
-		// the stream carries the last day's alerts, so only a longer look back needs asking for
-		const back = $derived.by((): Length | null => {
-			const s = this.span;
-			const from = typeof s === 'string' ? LENGTHS[s] : Date.now() - s.from;
-			if (from <= LENGTHS['24h'] * 1.01) return null;
-			return from <= LENGTHS['7d'] * 1.01 ? '7d' : '30d';
-		});
-		this.#alerts = new Ask(() => back && alertsUrl(back), parseAlerts, {
-			every: () => 60_000,
-			like
-		});
+		// the stream carries the last day's; the rest let one step back past the window
+		this.month = new Ask(() => alertsUrl('30d'), parseAlerts, { every: () => 60_000 });
 		$effect(() => {
 			if (this.span === '24h' && this.#trends?.value && !this.#trends.behind)
 				remember('trends', this.#trends.value);

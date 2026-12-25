@@ -73,6 +73,7 @@ export class Ask<T> {
 	) {
 		/** the question `value` answers; the effect must not read `value` itself, which it sets */
 		let shown: string | null = null;
+		let asked = 0;
 		const show = (value: T | null, of: string | null) => {
 			this.value = value;
 			shown = of;
@@ -81,7 +82,8 @@ export class Ask<T> {
 		$effect(() => {
 			const u = url();
 			const period = every();
-			void this.#again;
+			const now = this.#again !== asked;
+			asked = this.#again;
 			if (!u) {
 				show(null, null);
 				this.failed = null;
@@ -124,7 +126,7 @@ export class Ask<T> {
 						if (!gone) this.slow = false;
 					});
 			};
-			if (!had || Date.now() - had.at > Math.min(period || FRESH, FRESH)) ask();
+			if (now || !had || Date.now() - had.at > Math.min(period || FRESH, FRESH)) ask();
 			const timer = period ? setInterval(() => document.hidden || ask(), period) : undefined;
 			const onShow = () => {
 				const last = kept.get(u);
@@ -141,6 +143,9 @@ export class Ask<T> {
 		});
 	}
 
-	/** asks now, without waiting for the next try */
+	/** there is an answer, or none to wait for */
+	settled = $derived(this.value !== null || this.failed !== null);
+
+	/** asks now, whatever is kept, without waiting for the next try */
 	again = () => void this.#again++;
 }

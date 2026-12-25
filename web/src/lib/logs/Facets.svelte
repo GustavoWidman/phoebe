@@ -17,7 +17,8 @@
 		only = null
 	}: {
 		filter: Filter;
-		sources: readonly LogSource[];
+		/** what wrote to the log; null until it is known */
+		sources: readonly LogSource[] | null;
 		change: (part: Partial<Filter>) => void;
 		/** one of the two, where they are not shown together */
 		only?: 'machine' | 'unit' | null;
@@ -30,7 +31,8 @@
 		name: string;
 		say: string;
 		note: string | null;
-		lines: number;
+		/** null while not known */
+		lines: number | null;
 	}
 	const gather = (of: 'machine' | 'unit', from: readonly LogSource[]): Facet[] => {
 		const by = new Map<string, Facet>();
@@ -42,20 +44,24 @@
 				note: of === 'unit' && s.service && s.service !== unitName(name) ? s.service : null,
 				lines: 0
 			};
-			facet.lines += s.lines;
+			facet.lines! += s.lines;
 			by.set(name, facet);
 		}
-		return [...by.values()].sort((a, b) => b.lines - a.lines);
+		return [...by.values()].sort((a, b) => b.lines! - a.lines!);
 	};
+	/** the fleet's machines, whatever they wrote, and any other the log has lines of */
 	const machines = $derived.by(() => {
-		const order = new Map(fleet.machines.map((m, i) => [m.name as string, i]));
-		return gather('machine', sources).sort(
-			(a, b) => (order.get(a.name) ?? 99) - (order.get(b.name) ?? 99)
-		);
+		const wrote = new Map(gather('machine', sources ?? []).map((f) => [f.name, f]));
+		const all = fleet.machines.map(({ name }): Facet => {
+			const facet = wrote.get(name);
+			wrote.delete(name);
+			return facet ?? { name, say: name, note: null, lines: sources && 0 };
+		});
+		return [...all, ...wrote.values()];
 	});
 	const units = $derived.by(() => {
 		const wanted = filter.machine.some((m) => !m.startsWith('!'));
-		const from = sources.filter((s) => {
+		const from = (sources ?? []).filter((s) => {
 			const how = picked(filter.machine, s.machine);
 			return wanted ? how === 'in' : how !== 'out';
 		});
@@ -89,7 +95,7 @@
 			<span class="ell">{f.say}</span>
 			{#if f.note}<small class="ell">{f.note}</small>{/if}
 		</button>
-		<span class="m">{lines(f.lines)}</span>
+		<span class="m">{f.lines === null ? '' : lines(f.lines)}</span>
 		<button
 			class="hide"
 			type="button"
@@ -121,7 +127,7 @@
 	<ul>
 		{#each units.slice(0, MOST) as f (f.name)}{@render facet('unit', f)}{/each}
 	</ul>
-	{#if !units.length && sources.length}<p class="mute">No unit by that name.</p>{/if}
+	{#if !units.length && sources}<p class="mute">No unit by that name.</p>{/if}
 {/if}
 
 <style>

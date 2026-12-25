@@ -31,6 +31,6 @@ export function take(q: URLSearchParams) {
 	const at = read('at');
 	if (from !== null && from > clock.now - 90 * DAY)
 		time.span(from, read('until') ?? clock.now, false);
-	else if (range && range in LENGTHS) time.over(range as Length);
-	if (at !== null) time.to(at);
+	else if (range && range in LENGTHS) time.over(range as Length, false);
+	if (at !== null) time.to(at, false);
 }

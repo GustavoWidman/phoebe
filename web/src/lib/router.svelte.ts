@@ -72,8 +72,8 @@ interface Nav {
 	path: string;
 	query: URLSearchParams;
 	depth: number;
-	/** how it came to be: opened or replaced, a step deeper, or a step back */
-	how: 'open' | 'push' | 'pop';
+	/** how it came to be: the app opened on it, a step deeper or in place of another, a step back */
+	how: 'load' | 'open' | 'pop';
 	/** where the page was scrolled when it was left */
 	top: number;
 }
@@ -92,7 +92,7 @@ function at(how: Nav['how']): Nav {
 
 history.scrollRestoration = 'manual';
 if (!parse(location.pathname)) history.replaceState({ depth: 0 } satisfies Entry, '', '/');
-let nav = $state.raw(at('open'));
+let nav = $state.raw(at('load'));
 
 /** what scrolls: the page, unless the shell says otherwise */
 let scroller: () => { scrollTop: number } = () => document.scrollingElement!;
@@ -110,7 +110,7 @@ function open(to: string, replace = false) {
 		leave();
 		history.pushState({ depth: depth + 1 } satisfies Entry, '', url);
 	}
-	nav = at(replace ? 'open' : 'push');
+	nav = at('open');
 }
 
 const go = (route: Route, replace = false) => open(href(route), replace);

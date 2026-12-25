@@ -266,6 +266,7 @@ aside h2 {
 	}
 	.bar > a {
 		font-size: 15px;
+		line-height: 48px;
 	}
 }
 
