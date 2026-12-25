@@ -154,6 +154,7 @@
 <style>
 	main {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		align-content: center;
 		gap: 16px;
 		max-width: 400px;

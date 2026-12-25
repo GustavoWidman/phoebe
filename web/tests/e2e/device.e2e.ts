@@ -69,6 +69,8 @@ test('on a phone, the entry scrolls into view above the dock', async ({ page, fl
 	const bottom = await entry.evaluate((el) => el.getBoundingClientRect().bottom);
 	const dock = await page.locator('.dock').evaluate((el) => el.getBoundingClientRect().top);
 	expect(bottom).toBeLessThanOrEqual(dock);
+	// a long line of it scrolls in its own box, not the page
+	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 });
 
 test('a device the list already holds is on, and turning it off names the entry to remove', async ({
