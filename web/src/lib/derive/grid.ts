@@ -14,10 +14,16 @@ export type Values = readonly (number | null)[];
 export const indexAt = (grid: Grid, at: Ms) => Math.round((at - grid.from) / grid.step_ms);
 export const timeAt = (grid: Grid, index: number): Ms => grid.from + index * grid.step_ms;
 
-/** the value nearest to `at`; one step may go unmeasured without the rest going with it */
-export function at(grid: Grid, values: Values, at: Ms): number | null {
+/** the step measured nearest to `at`; one may go unmeasured without the rest going with it */
+export function nearest(grid: Grid, values: Values, at: Ms): number | null {
 	const i = indexAt(grid, at);
-	return values[i] ?? values[i - 1] ?? values[i + 1] ?? null;
+	return [i, i - 1, i + 1].find((i) => (values[i] ?? null) !== null) ?? null;
+}
+
+/** the value there */
+export function at(grid: Grid, values: Values, at: Ms): number | null {
+	const i = nearest(grid, values, at);
+	return i === null ? null : values[i];
 }
 
 /** the least and the most between two moments */
@@ -46,10 +52,3 @@ export function usual(grid: Grid, values: Values, from: Ms, to: Ms): number | nu
 /** the stretches of time whose values `are` so */
 export const spans = (grid: Grid, values: Values, are: (v: number | null) => boolean): [Ms, Ms][] =>
 	runs(values, are).map(([a, b]) => [timeAt(grid, a - 1), timeAt(grid, b)]);
-
-/**
- * The share of a stretch's checks from which it counts as passed. What failed must add up to a
- * minute: one probe lost on a busy path says nothing about the service behind it. Over a long
- * stretch such losses add up too, so there it takes a real part of them.
- */
-export const passing = (stretch: Ms) => 1 - Math.min(0.5, Math.max(0.03, 60_000 / stretch));

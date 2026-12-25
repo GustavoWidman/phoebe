@@ -5,8 +5,9 @@
  */
 import { runs } from '#lib/charts/scale.ts';
 import type { Alert, LogVolume, Machine, Ms, Service, Trends } from '#lib/wire/model.ts';
+import { missed } from './checks.ts';
 import { MINUTE, count, dur, number } from './format.ts';
-import { passing, timeAt } from './grid.ts';
+import { timeAt } from './grid.ts';
 import { incidents } from './incidents.ts';
 import { alertTitle, gravity, isFiring } from './status.ts';
 
@@ -81,7 +82,6 @@ export function moments(seen: {
 		);
 
 	if (trends) {
-		const well = passing(trends.step_ms);
 		const gap = Math.max(2, Math.round(trends.points / 48));
 		const away = new Map<string, [Ms, Ms][]>();
 		for (const m of seen.machines) {
@@ -132,10 +132,7 @@ export function moments(seen: {
 			if (!s.probes.length) continue;
 			const up = trends.services.find((t) => t.name === s.name && t.machine === s.machine)?.up;
 			if (!up) continue;
-			for (const [a, b] of joined(
-				runs(up, (v) => v !== null && v < well),
-				gap
-			)) {
+			for (const [a, b] of joined(runs(missed(trends, up), Boolean), gap)) {
 				const from = timeAt(trends, a - 1);
 				const to = timeAt(trends, b);
 				if (alerted(from, to, s.machine, s.name)) continue;

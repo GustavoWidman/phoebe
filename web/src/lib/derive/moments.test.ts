@@ -71,6 +71,18 @@ describe('a service', () => {
 		expect(seen(fill(0.98))).toEqual([]);
 	});
 
+	test('one route of many that fails for a while is a moment, one lost check is not', () => {
+		const at = (up: (number | null)[]) => {
+			const t = { ...trends({}, { 'lab/nfs': up }), step_ms: 6 * MIN, points: up.length };
+			return found({ trends: t, services: [service('nfs', 'lab')] }).map((m) => m.say);
+		};
+		const day = Array(240).fill(1);
+		expect(at(day.with(100, 0.95))).toEqual([]);
+		expect(at(day.with(237, 0.9375).with(238, 0.9375).with(239, 0.9375))).toEqual([
+			'6% failed over 18m'
+		]);
+	});
+
 	test('is told by its alert when there was one', () => {
 		const alert = {
 			id: 'a',

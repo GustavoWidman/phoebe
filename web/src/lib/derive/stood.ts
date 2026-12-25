@@ -3,8 +3,9 @@
  * It knows less than the present does: a share of answered checks, not who failed them.
  */
 import type { Alert, Machine, MachineTrend, Ms, Service, ServiceTrend } from '#lib/wire/model.ts';
+import { missed } from './checks.ts';
 import { and, count } from './format.ts';
-import { at as valueAt, indexAt, passing, timeAt, type Grid } from './grid.ts';
+import { at as valueAt, indexAt, nearest, timeAt, type Grid } from './grid.ts';
 import { alertTitle, gravity, type Health } from './status.ts';
 
 export type Presence = 'up' | 'down' | 'resting';
@@ -36,11 +37,11 @@ export function serviceStood(
 	trend: ServiceTrend | null,
 	at: Ms
 ): { health: Health; share: number | null; latency: number | null } {
-	const share = grid && trend ? valueAt(grid, trend.up, at) : null;
-	const latency = grid && trend ? valueAt(grid, trend.latency, at) : null;
-	const well = passing(grid?.step_ms ?? 1);
-	const health = share === null ? 'unknown' : share < 0.5 ? 'bad' : share < well ? 'warn' : 'ok';
-	return { health, share, latency };
+	const i = grid && trend && nearest(grid, trend.up, at);
+	if (!grid || !trend || i === null) return { health: 'unknown', share: null, latency: null };
+	const share = trend.up[i]!;
+	const health = share < 0.5 ? 'bad' : missed(grid, trend.up)[i] ? 'warn' : 'ok';
+	return { health, share, latency: valueAt(grid, trend.latency, at) };
 }
 
 /** the fleet in one sentence, as it stood: what fired then, and what its checks say beside it */
