@@ -446,10 +446,15 @@ async fn the_oldest_lines_follow_a_moment() {
         &format!("/api/logs?from={from}&order=oldest&limit=50"),
     )
     .await;
+    let reached = later["searched_to"].as_i64().unwrap();
     let later = texts(&later);
     assert_eq!(later.len(), 50);
+    assert_eq!(reached, at(&later[0]), "more are left");
     let first = whole.iter().rposition(|text| at(text) >= from).unwrap();
     assert_eq!(later, whole[first - 49..=first]);
+    let newest = at(&whole[0]);
+    let rest = json(&router, &format!("/api/logs?from={newest}&order=oldest")).await;
+    assert!(rest["searched_to"].as_i64().unwrap() > newest, "none is");
 
     let query = "/api/logs?order=sideways";
     assert_eq!(get(&router, query).await.0, StatusCode::BAD_REQUEST);

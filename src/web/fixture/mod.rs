@@ -276,11 +276,15 @@ impl Fixture {
                 lines.extend(logs::between(from, upto, &filter));
                 from = upto + 1;
             }
+            let more = lines.len() > limit || from <= to;
             lines.truncate(limit);
+            let last = lines.last().filter(|_| more).map(|(id, _)| id.ns / NS);
+            // the end of what there is to read is a minute from now
+            let end = query.to.map_or(now + 60_000, |to| to.0);
             return Ok(LogPage {
                 lines: lines.into_iter().rev().map(|(_, line)| line).collect(),
                 before: None,
-                searched_to: Ms(floor),
+                searched_to: Ms(last.unwrap_or(end)),
             });
         }
         let mut upper = LineId {

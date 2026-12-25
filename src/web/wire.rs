@@ -699,8 +699,10 @@ pub struct LogPage {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub before: Option<String>,
-    /// how far back this page looked. a search over a long time stops after
-    /// about 1.5 seconds with what it has, and `before` carries on from there
+    /// how far this page looked: back, or ahead with `order=oldest`, which is
+    /// past now once nothing newer is left. a search over a long time stops
+    /// after about 1.5 seconds with what it has. `before` carries on from
+    /// there, and going ahead a `from` of this moment
     pub searched_to: Ms,
 }
 
