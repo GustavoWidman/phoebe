@@ -364,9 +364,11 @@ known it stays put for as long as the state does.
   (the machine answers without the gauge) or unknown (the machine doesn't
   answer). late or missing fails the service, as a failed unit does.
 - **alerts** are the cluster's firing ones, then those that resolved in the
-  last day, which come from this node's `ALERTS` series. an alert's id is
+  last day, which come from every node's `ALERTS` series. an alert's id is
   alertmanager's fingerprint, which phoebe works out from an `ALERTS`
-  series' labels the same way, so both name the same alert.
+  series' labels the same way, and the second that firing began,
+  `<fingerprint>-<epoch seconds>`. the fingerprint alone names the latest
+  firing, which is what a push links to.
 
 every PromQL phoebe sends lives in one table, `src/web/live/promql.rs`:
 
@@ -388,26 +390,46 @@ every PromQL phoebe sends lives in one table, `src/web/live/promql.rs`:
 | probes | `probe_success`, `probe_duration_seconds`, `probe_ssl_earliest_cert_expiry` |
 | heartbeats | each heartbeat's gauge on its machine, labelled with its service |
 | latency | the slowest probe of a service from each node, in ms, each probe's the median of the step, unless one failed for half of it |
-| trends | `avg_over_time` of `up`, of `probe_success` over every node and of each unit's active state |
+| trends | the measures above over each step, and `avg_over_time` of `up`, of `probe_success` over every node and of each unit's active state |
 | alerts | `ALERTS`, `ALERTS{alertstate="firing"}` and its `max_over_time` |
 
 a service's series are the ones labelled with both its name and its
 machine, so two services of one name never read each other's probes,
 certificates or heartbeats.
 
-the last day of everything, for sparklines and uptime bars, is kept in memory
-and built again every 5 minutes. the other routes ask when a browser does.
-charts are one range query per metric, of 240 points for each named range and
-about as many for any other. a point covers the whole step before it, and
-points fall on whole steps, so the last one is never a dip that isn't there
-and two browsers that ask within a step get the same answer, the second one
-from memory. a log page is loki's `query_range` over the labels the data
-plane sets (`machine`, `unit` and `level` from the journal, `machine` and
-`file` from a darwin log file), and the tail bridges loki's tail websocket.
-the journal files most programs' lines at info whatever they say, so a line
-that names its own level (`level=warn`, `WARN`, `[error]`) is shown at that
-one. an alert's timeline is every node's `ALERTS` of that alert over its
-episode, plus who pushed it.
+a trend is every machine's measures and every service's checks over one window,
+one range query per series, of 240 points for each named range and about as
+many for any other. a point covers the whole step before it, and points fall
+on whole steps since 1970, so the last one is never a dip that isn't there
+and two browsers that ask within a step get the same answer. what was measured
+doesn't change, so phoebe keeps the points it got, by step, and asks prometheus
+only for the ones a window adds. the five named ranges are brought up to date
+every minute whether anyone looks or not, so opening the app never waits for
+prometheus.
+
+### the logs
+
+a page of logs is loki's `query_range` over the labels the data plane sets
+(`machine`, `unit` and `level` from the journal, `machine` and `file` from a
+darwin log file), and the tail bridges loki's tail websocket. a search that
+finds little looks back in ever longer stretches and answers after a second
+and a half with what it has and how far it got, and the app carries on from
+there as you scroll.
+
+most programs write a time and a level of their own before the message, or the
+whole line as json or logfmt, and the journal files nearly all of it at info.
+phoebe takes such a line apart before it sends it: the level the line names
+itself (`level=warn`, `WARN`, `[error]`, klog's `E1225`), the message alone,
+and the fields beside it by name. empty lines are dropped, and one that carries
+on the line before it, like a stack trace, is marked so the app folds it under
+that one.
+
+how many lines there are over time comes in at most 120 buckets on round
+times, by level. those are kept like the trends are, and counted again only
+while late lines can still arrive, 5 minutes after a bucket ends. up to a day
+at a time, a line counts at the level it names itself. for longer than that it
+counts at the one the journal gave it, because reading a month of text to find
+out is more than loki has patience for.
 
 ### pushes
 
@@ -502,77 +524,108 @@ the routes, from either:
 | --- | --- |
 | `GET /api/hello` | the build, the schema version and the sign-in addresses |
 | `GET /api/stream` | server-sent events: the whole `fleet` on connect, then a `change` with what differs whenever something does, and a `pulse` of numbers at every scrape |
-| `GET /api/trends` | the last 24 hours of every machine and service in 48 buckets of half an hour |
-| `GET /api/charts?of=fleet&range=<r>` | `cpu`, `mem`, `disk`, `load` and `net`, a line per machine, over `1h`, `6h`, `24h`, `7d` or `30d`. `&from=<ms>&to=<ms>` in place of the range takes any 5 minutes to 90 days |
-| `GET /api/charts?of=machine:<name>&range=<r>` | every chart of a machine: those, `swap`, `io` and `temp`, without the ones it has nothing for |
-| `GET /api/charts?of=service:<machine>/<name>&range=<r>` | its `latency`, a line per node |
-| `GET /api/logs?machine=&unit=&service=<machine>/<name>&q=&before=&limit=` | lines, newest first, and the `before` of the next page |
-| `GET /api/logs/tail?machine=&unit=&service=<machine>/<name>&q=` | server-sent events: the lines that arrive |
+| `GET /api/trends?range=<r>` | every measure of every machine and the checks of every service, on one grid, over `1h`, `6h`, `24h`, `7d` or `30d`. `from=<ms>&to=<ms>` in place of the range takes any 5 minutes to 90 days |
+| `GET /api/latency?service=<machine>/<name>&range=<r>` | how long each node's probes of it took, and when they failed, on the same grid. takes `from` and `to` too |
+| `GET /api/logs?machine=&unit=&level=&q=&from=&to=&before=&order=&limit=` | a page of 200 lines, newest first, 1000 at most, and the `before` of the next one. `order=oldest` gives the first lines from `from` on |
+| `GET /api/logs/tail?machine=&unit=&level=&q=&after=<id>` | server-sent events: the lines that arrive, beginning with what came after the line `after` names |
+| `GET /api/logs/around?machine=&unit=&id=&n=` | a line and the `n` its unit wrote before and after it, 40 unless given |
+| `GET /api/logs/volume?machine=&unit=&level=&q=&range=<r>` | how many lines there are over time: errors, warnings and the rest. takes `from` and `to` too, up to 30 days |
+| `GET /api/logs/sources` | every unit that wrote in the last 24 hours, with its machine, its service, its lines and its errors |
 | `GET /api/alerts?range=<r>` | the alerts that fired within the range (24h unless given), newest first |
-| `GET /api/alerts/<id>` | an alert, each node's pending, firing and resolved, who pushed it, and the chart that shows it |
+| `GET /api/alerts/<id>` | an alert, each node's pending, firing and resolved, and who pushed it |
 | `GET /api/push` | the key a device subscribes with, the hashes of the subscriptions pushes go to, and the `edit` command |
 | `GET /auth/ping` | 204, on the sign-in listener, so the app knows it's on the tailnet |
 | `POST /auth/session` | a session for the key the body names, on the sign-in listener |
 | `POST /hook` | alertmanager's notices, on the hook's own loopback listener; not served by the fixture |
 
-a latency line also carries the spans a probe failed for a minute or more, so a
-chart washes a timeout in red and a stretch with no data at all, before a node's prometheus
-held the series or while a machine was down, in grey.
+in the log routes `machine` and `unit` are lists, `lab,altar`, and a `!` before
+a name leaves it out. `level` is the least severe one wanted. `q` is a search:
+a line has to hold every word of it, every `"phrase"` and every `/regular
+expression/`, in any case, and a `-` before one leaves out the lines that hold
+it. it's looked for in the line as the program wrote it, before phoebe takes it
+apart. a search phoebe can't read is a 400 that says why in plain words, which
+the app shows as is.
 
 ### the web app
 
 `web/` is a svelte 5 app built by vite, with bun as the package manager and
 `bun2nix` turning its lockfile into the `phoebe-web` package. it opens one
-`/api/stream` and keeps the latest snapshot in one store that every screen
-reads. charts, log pages and alert details come from the other routes when a
-screen asks. every answer is checked against the generated types where it
-arrives, so nothing past the parser second-guesses its data.
+`/api/stream` for what is true now, and asks `/api/trends` for the window on
+screen. every answer is checked against the generated types where it arrives,
+so nothing past the parser second-guesses its data.
 
-it has five screens, each its own url, so a notification for an alert opens
-straight onto `/alerts/<id>`:
+one moment is on screen at a time, and it's the same one on every screen. a
+timeline runs over the app on a desktop, and over the tabs on a phone: how busy
+the fleet was, what happened as colored marks, and a playhead. usually it sits
+at now and everything follows the stream. drag it back and the dials, the
+states and the charts go to that moment in the same frame, because the window's
+trends are already in the browser, and the logs follow when you let go. what is
+read from the past is violet, so 3 am never passes for now.
 
-- **the fleet**: while anything fires, "2 things need you." and a severity band
-  per alert. once nothing does, a calm title and an all clear. then every
-  machine with its vitals (a desktop that's off shows as resting, not down),
-  every service with one dot per node that probes it, and what resolved in
-  the last day.
-- **a machine**: cpu, memory, disk, network and load over 1h, 6h, 24h or 7d,
-  with a dashed line where its alert fired, then its units and its logs.
-- **a service**, at `/machines/<machine>/services/<name>`: the probe map,
-  where tapping a node charts that node's latency, a row per node, the
-  latency band across all of them, its unit and its logs.
-- **an alert**: the severity header across the full width, the nodes that see
-  it, its timeline, its details, the series that shows it and its logs. a
-  resolved alert keeps the screen and drops the severity.
-- **logs**: a search and a machine filter over the live tail.
+the range next to the timeline (1h, 6h, 24h, 7d or 30d) is the axis of every
+chart in the app. on a desktop, dragging across a chart zooms to that span. two
+arrows step from one thing that happened to the next: an alert, a machine that
+restarted or didn't answer, a service that missed checks, a burst in the logs.
+the moment, the range and a log search are all in the address, so a link opens
+on what you were looking at.
 
-on a phone each screen has a nav bar on top and a log dock at the bottom,
-which raises a sheet with the screen's logs. from 900px wide it's three
-columns: a sidebar of every alert, machine and service, the screen, and the
-live tail of the screen's logs, with tables for the long lists. `/device` is
-this device's theme (system, light or dark), its session and its
-notifications, and the account slot in the header, the first letter of the
-signed-in login, leads there. `/signin` sits outside all of them, before any
-fleet has loaded. a log line from another day than today shows its date above
-its time.
+the screens:
 
-it installs on a home screen as a violet crescent. a service worker keeps a
-copy of the build and answers every navigation from it, so the app opens
-without the network and waits for a node to answer. `phoebe web` sends the
-`.br` or `.gz` the build writes beside every text file to a browser that takes
-it.
+- **the fleet**, `/`: how things are in one line ("2 things are wrong"), then
+  what is wrong, the gravest first. every machine as dials, as tracks of one
+  measure under each other, or as a table, whichever you left it on. a
+  desktop that's off shows as resting, not down. every service with its checks
+  over the window, and what happened in it.
+- **a machine**, `/machines/<name>`: everything measured on it on one axis, its
+  log, its volumes, units, services and hardware.
+- **a service**, `/machines/<machine>/services/<name>`: its checks, how long
+  each node takes to reach it, washed in red where one couldn't, the cpu and
+  memory of the machine it runs on, its certificates and its log.
+- **the logs**, `/logs`: every line of the fleet, live, or around the moment on
+  screen. it narrows by machine, unit, level and search, and each machine or
+  unit can be picked or hidden. lines that repeat fold into one with a count.
+  while you read further down, new lines wait behind a button instead of
+  pushing the text away. a line opens into its fields and what its unit wrote
+  around it.
+- **alerts**, `/alerts`: what fires, then the last 30 days by day. alerts that
+  one failure set off are one row, led by the one that explains the rest.
+- **an alert**, `/alerts/<id>`: where a notification opens. it zooms to the time
+  the alert was firing and shows how the checks and the machine went meanwhile,
+  which node saw it when, which one sent the notification, and the log from
+  then.
+- **this device**, `/device`: its session, its notifications, its theme (system,
+  light or dark), how each node's stores are, and the keyboard shortcuts.
+
+"go to" (`⌘K` on a desktop, the last tab on a phone) finds a screen, a machine,
+a service, a unit's log, something that happened, or a time: `3:12`, `yesterday
+9:00`, `40m`.
+
+checks count as missed once they add up to a minute, or to 3% of a longer
+stretch. one probe lost on a busy path says nothing about the service behind
+it. the strip of checks, what happened and how a service stood in the past all
+read that from one place, `web/src/lib/derive/checks.ts`, so they can't tell
+three different stories.
+
+the app installs on a home screen as a violet crescent, and fills the screen
+there. it opens on the fleet as this device last saw it and corrects that once
+the stream answers. a service worker keeps a copy of the build and answers
+every navigation from it, so the app opens without the network and waits for a
+node to answer. a new build installs in the background and takes over at the
+next launch, or as soon as the app leaves the screen. when the server speaks
+a newer contract than the app does (`schema` in `/api/hello`), waiting would
+leave the app unable to read anything, so the new build takes over at once and
+reloads the page. `phoebe web` sends the `.br` or `.gz` the build writes beside
+every text file to a browser that takes it.
 
 ### the design system
 
-`web/design/system.md` is the design system: the colors of both themes, six
-font sizes in two families and three weights, a spacing scale, two radii and
-four rule weights, then every component and its states. an alert asks for
-attention one way only, with a severity treatment: a wash across the full
-width, a 3px bar on its leading edge and a kicker in the severity's color. a
-`page` alert, meant to reach a phone, gets the critical treatment (red, with a
-pulsing dot). an `info` alert, which only shows in the app, gets the warning
-one (amber, with a still dot). the kicker says which: `FIRING · PAGE ·
-UNITFAILED`.
+`web/design/system.md` is the design system: the colors of both themes, two
+type families in ten sizes and three weights, a spacing scale, the radii and
+the rule weights, then every component and how it moves. three rules shape the
+rest of it. everything on a screen lies on one time axis. violet means not now.
+and nothing moves by itself: a value changes in place, lines that arrive wait
+while you read, and what isn't known yet keeps its room, so its arrival shifts
+nothing.
 
 `web/scripts/design-gate.ts` holds the build to it. it reads the built css,
 as the minifier wrote it, and the markup of every component, and fails on any
@@ -598,40 +651,35 @@ bun run build && bun scripts/design-gate.ts && bun scripts/budget.ts
 # a webkit phone (390x844) and a chromium desktop (1440x900)
 nix develop -c e2e
 
-# every screen and state, light and dark, on both, as contact sheets in web/shots
+# every screen and state, light and dark, on both, in web/shots
 nix develop -c shots
 ```
 
 the end-to-end tests run one browser at a time, each against a `phoebe web
 --fixture` of its own, and move its clock to the state they test: the fleet
-firing and all clear, an alert opened as a notification opens it, an alert
-resolving while it's open, the machine's ranges, the probe map, log search
-and the live tail, the log sheet, the desktop's columns, the theme, and the
-shell opening offline. a fixture with `--signin` drives signing in, coming back
-to the alert a notification opened, a session the server refuses or a stream
-says expired, a device the tailnet policy keeps out, and every notification
-state of the device screen against a stubbed `PushManager`. in chromium a push
-reaches the real service worker, shows as the hook sent it, and a tap opens
-the alert in the open window.
+firing and all clear, a moment in the past on every screen, an alert opened as a
+notification opens it, an alert resolving while it's open, and the logs searched,
+narrowed, followed and scrolled. one file does nothing but watch: it opens every
+screen, goes around the app and lets the fleet live for a while, and fails if a
+screen comes up twice, empties, or if anything on it moves. a fixture with
+`--signin` drives signing in, coming back to the alert a notification opened, a
+session the server refuses or a stream says expired, a device the tailnet policy
+keeps out, and every notification state of the device screen against a stubbed
+`PushManager`. in chromium the app opens offline, an app the server no longer
+speaks to becomes the new one, and a push reaches the real service worker, shows
+as the hook sent it, and a tap opens the alert in the open window.
 
-each screen is a chunk of its own, and `web/perf-budget.json` caps what a cold
-start on each route loads before its screen draws, gzipped: the entry, the
-screen's chunk and everything they import.
+`web/perf-budget.json` caps what a cold start on each route loads before its
+screen draws, gzipped: the entry, which brings the fleet along, the screen's own
+chunk and everything they import.
 
 | route | js | css |
 | --- | --- | --- |
-| `/` | 37 KiB | 5 KiB |
-| `/machines/<name>` | 37 KiB | 5 KiB |
-| `/machines/<machine>/services/<name>` | 39 KiB | 5 KiB |
-| `/alerts/<id>` | 37 KiB | 5 KiB |
-| `/logs` | 32 KiB | 5 KiB |
-| `/device` | 32 KiB | 5 KiB |
+| `/` | 58 KiB | 8 KiB |
+| every other | 68 KiB | 12 KiB |
 
-about 16 KiB of each is svelte's runtime, which every route shares, about 1
-KiB the session every request carries, and the service screen's probe map
-and sparklines make it the heaviest. a route
-that outgrows its line fails the check, so a heavier screen has to say so in
-the budget file.
+a route that outgrows its line fails the check, so a heavier screen has to say
+so in the budget file.
 
 `nix flake check` builds the app and runs all of these but the end-to-end
 tests and the shots, which want a browser.
@@ -666,7 +714,10 @@ can't quietly fall behind the types.
   back, so never sent, that resolved before phoebe restarted shows as its
   rule and its machine.
 - **a chart starts where the node's prometheus does.** a node that lost its
-  data, or joined last week, draws nothing before then, washed as no data.
+  data, or joined last week, draws nothing before then.
+- **the past is a share, not a culprit.** a moment on the timeline knows how
+  many of a service's checks failed, not which node's. the service's own screen
+  does, one line per node.
 - **the firewall is the only fence on nixos.** the programs listen on every
   interface there, so a machine with `networking.firewall.enable = false`
   serves its metrics to whoever asks.
@@ -708,16 +759,22 @@ can't quietly fall behind the types.
 ├── worker/               # the offline Worker, its page and its tests
 ├── web/
 │   ├── design/system.md  # the design system, which the design gate holds the build to
-│   ├── scripts/          # the design gate, budgets, compression, icons and shots
+│   ├── scripts/          # the design gate, budgets, compression, the service worker, icons and shots
 │   ├── src/lib/
 │   │   ├── wire/         # the typescript types, generated, and the parser
-│   │   ├── stream/       # the fleet store and the event stream under it
-│   │   ├── derive/       # what the screens show, worked out from the fleet
+│   │   ├── data/         # the stream, the window's history, and what the device remembers
+│   │   ├── derive/       # what the screens say, worked out from both
+│   │   ├── time/         # the moment, the timeline and the steps between events
+│   │   ├── charts/       # the axis' rows: lanes and strips of checks
+│   │   ├── dials/        # a reading on a dial
+│   │   ├── fleet/        # the machines as dials, tracks or a table, and the services
+│   │   ├── logs/         # the log: its feed, filters, folding, histogram and list
+│   │   ├── alerts/       # when an alert fired, as a bar
 │   │   ├── ui/           # the tokens, the stylesheet and the components
-│   │   ├── shell/        # the frame: sidebar and tail, or nav bar and log sheet
+│   │   ├── shell/        # the frame: the header and the time, or the dock, and "go to"
 │   │   ├── auth/         # the device's key and session, and the sign-in screen
 │   │   ├── push/         # the device's notifications
-│   │   └── screens/      # fleet, machine, service, alert, logs and device
+│   │   └── screens/      # one file each
 │   ├── src/service-worker/  # keeps the app opening offline, and shows pushes
 │   ├── static/           # the manifest and the icons
 │   └── tests/e2e/        # the end-to-end tests
@@ -729,7 +786,7 @@ can't quietly fall behind the types.
         ├── site.rs       # the routes, each behind a session but hello
         ├── source.rs     # where their answers come from
         ├── feed.rs       # the stream: the whole fleet, then changes and pulses
-        ├── grid.rs       # the moments charts and trends have values at
+        ├── grid.rs       # the moments a trend has values at
         ├── session.rs    # the session's token and every request's proof
         ├── signin.rs     # signing in, on the tailnet listener
         ├── whois.rs      # who a tailnet peer is, and what the policy grants it
@@ -738,8 +795,8 @@ can't quietly fall behind the types.
         ├── ready.rs      # whether the node can serve: the tunnel gate
         ├── connector.rs  # cloudflared, run while the node can
         ├── push.rs       # /api/push
-        ├── live/         # the real fleet: the stores' clients, the series table,
-        │                 # the snapshot, the alerts, the hook and recorded answers
+        ├── live/         # the real fleet: the stores' clients, the series table, the
+        │                 # snapshot, the trends, the logs, the alerts and the hook
         ├── fixture/      # the simulated fleet and its clock
         └── test/         # the contract, the generated types, the routes and the hosting
 ```
