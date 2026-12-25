@@ -226,7 +226,12 @@
 	</div>
 {:else if detail.failed}
 	<div class="page gone">
-		<h1>This alert is not kept any more</h1>
+		{#if detail.missing}
+			<h1>This alert is not kept any more</h1>
+		{:else}
+			<h1>No answer about this alert</h1>
+			<p class="mute">{detail.failed}</p>
+		{/if}
 		<p><a class="btn" href="/alerts">All alerts</a></p>
 	</div>
 {/if}
