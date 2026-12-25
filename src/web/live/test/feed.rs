@@ -1,0 +1,357 @@
+//! the log routes over a Loki that misbehaves as a real one can: it closes
+//! tails, leaves lines out of them, and gives up on long times
+
+use std::{
+    collections::HashMap,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
+
+use futures_util::{SinkExt, StreamExt};
+use serde_json::json;
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+};
+use tokio_tungstenite::tungstenite::Message;
+
+use super::Recorded;
+use crate::web::{
+    live::{Live, now},
+    query::{LogAroundQuery, LogPageQuery, LogQuery, LogTailQuery, Refusal},
+    wire::{LogEvent, LogLine, LogPage, Ms},
+};
+
+const MS: i64 = 1_000_000;
+const HOUR: i64 = 3_600_000 * MS;
+
+/// what the nth tail does, once it has sent the lines from its start on
+#[derive(Clone, Copy)]
+enum Tail {
+    Closes,
+    LeavesLinesOut,
+    Stays,
+}
+
+/// a Loki of one stream, `lab`'s `a.service`
+struct Loki {
+    /// in the order written
+    lines: Mutex<Vec<(i64, String)>>,
+    /// the longest time it answers for
+    patience: i64,
+    tails: Vec<Tail>,
+    opened: AtomicUsize,
+}
+
+impl Loki {
+    async fn live(self: &Arc<Self>) -> Arc<Live> {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut registry = Recorded::load().registry;
+        registry.ports.loki = listener.local_addr().unwrap().port();
+        let me = registry.machine.clone();
+        registry.machines.get_mut(&me).unwrap().address = "127.0.0.1".into();
+        let loki = self.clone();
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                tokio::spawn(loki.clone().serve(stream));
+            }
+        });
+        Live::new(registry)
+    }
+
+    fn write(&self, ns: i64, line: &str) {
+        self.lines.lock().unwrap().push((ns, line.to_owned()));
+    }
+
+    fn streams(lines: &[(i64, String)]) -> serde_json::Value {
+        let values: Vec<_> = (lines.iter())
+            .map(|(ns, line)| json!([ns.to_string(), line, {}]))
+            .collect();
+        json!([{ "stream": { "machine": "lab", "unit": "a.service", "level": "info" }, "values": values }])
+    }
+
+    async fn serve(self: Arc<Self>, mut stream: TcpStream) {
+        let mut head = [0; 4_096];
+        let len = stream.peek(&mut head).await.unwrap();
+        let path = String::from_utf8_lossy(&head[..len])
+            .split(' ')
+            .nth(1)
+            .unwrap()
+            .to_owned();
+        let query: axum::extract::Query<HashMap<String, String>> =
+            axum::extract::Query::try_from_uri(&path.parse().unwrap()).unwrap();
+        let number = |name: &str| query[name].parse::<i64>().unwrap();
+        if path.contains("/tail?") {
+            return self.tail(stream, number("start")).await;
+        }
+        let _ = stream.read(&mut head).await;
+        let (start, end) = (number("start"), number("end"));
+        let mut found = self.lines.lock().unwrap().clone();
+        found.retain(|(ns, _)| (start..end).contains(ns));
+        found.sort_by_key(|(ns, _)| *ns);
+        if query["direction"] == "backward" {
+            found.reverse();
+        }
+        found.truncate(number("limit") as usize);
+        let (status, body) = match end - start > self.patience {
+            true => (
+                "504 Gateway Timeout",
+                "context deadline exceeded".to_owned(),
+            ),
+            false => {
+                let data = json!({ "resultType": "streams", "result": Self::streams(&found) });
+                (
+                    "200 OK",
+                    json!({ "status": "success", "data": data }).to_string(),
+                )
+            }
+        };
+        let answer = format!(
+            "HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let _ = stream.write_all(answer.as_bytes()).await;
+    }
+
+    async fn tail(self: Arc<Self>, stream: TcpStream, start: i64) {
+        let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+        let nth = self.opened.fetch_add(1, Ordering::SeqCst);
+        let kind = self.tails.get(nth).copied().unwrap_or(Tail::Stays);
+        let mut sent = 0;
+        loop {
+            let lines = self.lines.lock().unwrap().clone();
+            let mut arrived = lines[sent.min(lines.len())..].to_vec();
+            sent = lines.len();
+            arrived.retain(|(ns, _)| *ns >= start);
+            let message = match (kind, arrived.is_empty()) {
+                (_, true) => None,
+                (Tail::LeavesLinesOut, false) => Some(json!({
+                    "streams": Self::streams(&arrived[..1]),
+                    "dropped_entries": [{ "labels": {}, "timestamp": "1" }],
+                })),
+                (_, false) => Some(json!({ "streams": Self::streams(&arrived) })),
+            };
+            if let Some(message) = message {
+                let text = Message::text(message.to_string());
+                if socket.send(text).await.is_err() {
+                    return;
+                }
+                if matches!(kind, Tail::Closes) {
+                    let _ = socket.close(None).await;
+                    return;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+}
+
+fn loki(patience: i64, tails: Vec<Tail>) -> Arc<Loki> {
+    Arc::new(Loki {
+        lines: Mutex::default(),
+        patience,
+        tails,
+        opened: AtomicUsize::new(0),
+    })
+}
+
+async fn page(live: &Live, limit: usize, before: Option<String>) -> LogPage {
+    live.logs(&LogPageQuery {
+        lines: LogQuery::default(),
+        from: None,
+        to: None,
+        before,
+        limit,
+    })
+    .await
+    .unwrap()
+}
+
+fn texts(lines: &[LogLine]) -> Vec<&str> {
+    lines.iter().map(|line| line.text.as_str()).collect()
+}
+
+/// the texts of the first `count` lines a tail sends
+async fn first(tail: impl futures_util::Stream<Item = LogEvent>, count: usize) -> Vec<String> {
+    let mut tail = std::pin::pin!(tail);
+    let mut sent = Vec::new();
+    while sent.len() < count {
+        let event = tokio::time::timeout(Duration::from_secs(10), tail.next()).await;
+        let Ok(Some(LogEvent::Lines { lines })) = event else {
+            panic!("the tail stops after {sent:?}");
+        };
+        sent.extend(lines.into_iter().map(|line| line.text));
+    }
+    sent
+}
+
+#[tokio::test]
+async fn a_tail_misses_nothing_when_loki_closes_it_or_leaves_lines_out() {
+    let loki = loki(i64::MAX, vec![Tail::Closes, Tail::LeavesLinesOut]);
+    let live = loki.live().await;
+    let start = now() * MS - 2_000 * MS;
+    loki.write(start, "on the page");
+    loki.write(start + 1, "before the tail");
+    let after = page(&live, 2, None).await.lines[1].id.clone();
+
+    let tail = live
+        .tail(&LogTailQuery {
+            lines: LogQuery::default(),
+            after: Some(after),
+        })
+        .await
+        .unwrap();
+    let writer = {
+        let loki = loki.clone();
+        tokio::spawn(async move {
+            for n in 0..40 {
+                loki.write(now() * MS, &format!("line {n}"));
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        })
+    };
+    let sent = first(tail, 41).await;
+    writer.await.unwrap();
+    let written: Vec<String> = std::iter::once("before the tail".to_owned())
+        .chain((0..40).map(|n| format!("line {n}")))
+        .collect();
+    assert_eq!(sent, written, "each once, in order");
+    assert!(loki.opened.load(Ordering::SeqCst) >= 3);
+}
+
+#[tokio::test]
+async fn a_tail_sends_a_line_that_arrives_after_later_ones() {
+    let loki = loki(i64::MAX, Vec::new());
+    let live = loki.live().await;
+    let start = now() * MS - 1_000 * MS;
+    loki.write(start, "prompt");
+    let after = page(&live, 1, None).await.lines[0].id.clone();
+    // its machine sent it only once the page was built
+    loki.write(start - 700 * MS, "slow");
+    let tail = live
+        .tail(&LogTailQuery {
+            lines: LogQuery::default(),
+            after: Some(after),
+        })
+        .await
+        .unwrap();
+    assert_eq!(first(tail, 1).await, ["slow"]);
+}
+
+#[tokio::test]
+async fn a_page_never_ends_within_a_moment() {
+    let loki = loki(i64::MAX, Vec::new());
+    let live = loki.live().await;
+    let start = now() * MS - HOUR;
+    for (at, line) in [
+        (1, "a"),
+        (2, "b1"),
+        (2, "b2"),
+        (2, "b3"),
+        (3, "c"),
+        (4, "d"),
+    ] {
+        loki.write(start + at, line);
+    }
+    let first = page(&live, 3, None).await;
+    assert_eq!(texts(&first.lines), ["d", "c"]);
+    // more lines in one moment than a page takes are a page of their own,
+    // the last written first
+    let second = page(&live, 2, first.before).await;
+    assert_eq!(texts(&second.lines), ["b3", "b2", "b1"]);
+    let third = page(&live, 2, second.before).await;
+    assert_eq!(texts(&third.lines), ["a"]);
+    assert_eq!(third.before, None);
+}
+
+/// more lines in a moment than Loki was first asked for
+#[tokio::test]
+async fn a_crowded_moment_is_read_whole() {
+    let loki = loki(i64::MAX, Vec::new());
+    let live = loki.live().await;
+    let start = now() * MS - HOUR;
+    loki.write(start - 1, "older");
+    for n in 0..200 {
+        loki.write(start, &format!("line {n}"));
+    }
+    let crowd = page(&live, 10, None).await;
+    assert_eq!(crowd.lines.len(), 200);
+    assert_eq!(crowd.lines[0].text, "line 199");
+    assert_eq!(texts(&page(&live, 10, crowd.before).await.lines), ["older"]);
+}
+
+#[tokio::test]
+async fn lines_left_out_do_not_end_a_page() {
+    let loki = loki(i64::MAX, Vec::new());
+    let live = loki.live().await;
+    let start = now() * MS - HOUR;
+    loki.write(start, "found");
+    for n in 1..=300 {
+        loki.write(start + n, "");
+    }
+    let page = page(&live, 5, None).await;
+    assert_eq!(texts(&page.lines), ["found"]);
+    assert!(page.searched_to < Ms(start / MS - 24 * 3_600_000));
+}
+
+#[tokio::test]
+async fn a_time_loki_gives_up_on_is_split() {
+    let loki = loki(2 * HOUR, Vec::new());
+    let live = loki.live().await;
+    let start = now() * MS - 5 * HOUR;
+    loki.write(start, "far back");
+    let page = page(&live, 5, None).await;
+    assert_eq!(texts(&page.lines), ["far back"]);
+
+    // one that gives up on everything is a store that does not answer
+    let gone = self::loki(0, Vec::new()).live().await;
+    let refused = gone
+        .logs(&LogPageQuery {
+            lines: LogQuery::default(),
+            from: None,
+            to: None,
+            before: None,
+            limit: 5,
+        })
+        .await;
+    assert!(
+        matches!(refused, Err(Refusal::Unavailable(_))),
+        "{refused:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_line_is_shown_among_those_around_it() {
+    let loki = loki(i64::MAX, Vec::new());
+    let live = loki.live().await;
+    let start = now() * MS - 30 * HOUR;
+    // a minute apart, two at a time
+    for n in 0..100 {
+        loki.write(start + n / 2 * 60_000 * MS, &format!("line {n}"));
+    }
+    let all = page(&live, 100, None).await;
+    let line = all
+        .lines
+        .iter()
+        .find(|line| line.text == "line 40")
+        .unwrap();
+    let around = |id: String| LogAroundQuery {
+        id,
+        machine: "lab".into(),
+        unit: "a.service".into(),
+        n: 3,
+        raw: false,
+    };
+    let context = live.logs_around(&around(line.id.clone())).await.unwrap();
+    assert_eq!(texts(&context.newer), ["line 43", "line 42", "line 41"]);
+    assert_eq!(context.line, *line);
+    assert_eq!(texts(&context.older), ["line 39", "line 38", "line 37"]);
+
+    let missing = live
+        .logs_around(&around(format!("{}-{:016x}", start, 7)))
+        .await;
+    assert!(matches!(missing, Err(Refusal::Missing(_))));
+}
