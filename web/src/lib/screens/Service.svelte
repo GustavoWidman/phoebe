@@ -1,279 +1,252 @@
-<!--
-	A service: who reaches it on the probe map, where tapping a node shows that node's latency,
-	a row per node, the latency band across all of them, its unit, and its recent logs.
--->
+<!-- One service at the moment on screen: its checks, how fast each node reaches it, its log. -->
 <script lang="ts">
-	import { untrack } from 'svelte';
-	import { Load, RANGES, seriesUrl, type Range } from '#lib/api.svelte.ts';
-	import Band from '#lib/alert/Band.svelte';
-	import { dur, latency, when } from '#lib/derive/format.ts';
-	import { alertsOn, hostOf, median, serviceStatus, timesOut } from '#lib/derive/status.ts';
-	import { LogFeed } from '#lib/log/feed.svelte.ts';
-	import { href } from '#lib/router.svelte.ts';
-	import Chart from '#lib/ui/Chart.svelte';
-	import Choices from '#lib/ui/Choices.svelte';
-	import Dot from '#lib/ui/Dot.svelte';
-	import Label from '#lib/ui/Label.svelte';
-	import Lines from '#lib/ui/Lines.svelte';
-	import ProbeMap from '#lib/ui/ProbeMap.svelte';
-	import Spark from '#lib/ui/Spark.svelte';
-	import { layout } from '#lib/ui/layout.svelte.ts';
-	import { parseSeries } from '#lib/wire/parse.ts';
-	import type { Series, Service, Snapshot } from '#lib/wire/types.ts';
+	import Checks from '#lib/charts/Checks.svelte';
+	import Lane from '#lib/charts/Lane.svelte';
+	import MachineLane from '#lib/charts/MachineLane.svelte';
+	import Track from '#lib/charts/Track.svelte';
+	import { Ask } from '#lib/data/ask.svelte.ts';
+	import { clock } from '#lib/data/clock.svelte.ts';
+	import { fleet } from '#lib/data/fleet.svelte.ts';
+	import { history } from '#lib/data/history.svelte.ts';
+	import { latencyUrl } from '#lib/data/http.ts';
+	import { seen } from '#lib/data/seen.svelte.ts';
+	import { DAY, count, day, dur, latency, say, when } from '#lib/derive/format.ts';
+	import { at as valueAt, indexAt } from '#lib/derive/grid.ts';
+	import { measure } from '#lib/derive/measures.ts';
+	import { hostOf, targetName, type Health } from '#lib/derive/status.ts';
+	import Peek from '#lib/logs/Peek.svelte';
+	import AsOfNow from '#lib/time/AsOfNow.svelte';
+	import Axis from '#lib/time/Axis.svelte';
+	import Happened from '#lib/time/Happened.svelte';
+	import Range from '#lib/time/Range.svelte';
+	import { time } from '#lib/time/time.svelte.ts';
+	import Facts from '#lib/ui/Facts.svelte';
+	import Glyph from '#lib/ui/Glyph.svelte';
+	import Title from '#lib/ui/Title.svelte';
+	import { viewport } from '#lib/ui/viewport.svelte.ts';
+	import { parseLatency } from '#lib/wire/parse.ts';
+	import type { Ms, Service } from '#lib/wire/model.ts';
 
-	let { snap, service: s }: { snap: Snapshot; service: Service } = $props();
+	let { service }: { service: Service } = $props();
 
-	const st = $derived(serviceStatus(s, snap.nodes));
-	const alerts = $derived(alertsOn(snap, { service: s }));
-	const probed = $derived(s.probes.length > 0);
-	// the first node that cannot reach it, else the first node
-	const first = untrack(() => serviceStatus(s, snap.nodes));
-	let selected = $state(first.failing[0]?.node ?? first.reach[0]?.node ?? '');
-	let range = $state<Range>('6h');
-	const minute = () => Math.floor(snap.at / 60_000);
-
-	const band = new Load(
-		() => (probed ? seriesUrl({ service: s }, 'latency', range) : null),
-		parseSeries,
-		minute
+	const it = $derived(seen.service(service));
+	const trend = $derived(history.service(service));
+	const host = $derived(fleet.machineBy.get(service.machine));
+	const asked = new Ask(
+		() => (service.probes.length ? latencyUrl(service, history.span) : null),
+		parseLatency,
+		{ every: () => 30_000, like: () => true }
 	);
-	const perNode = new Map(
-		first.reach.map((n) => [
-			n.node,
-			new Load(
-				() => (probed ? seriesUrl({ service: s }, 'latency', range, n.node) : null),
-				parseSeries,
-				minute
-			)
-		])
-	);
-	const recent = new LogFeed(
-		() => (layout.desk ? null : { service: s }),
-		() => false,
-		8
-	);
-
-	const points = (x: Series | null | undefined) =>
-		x?.data.kind === 'lines' ? (x.data.lines[0]?.points ?? []) : [];
-	const hosts = $derived([...new Set(s.probes.map((p) => hostOf(p.target)))].join(', '));
-	const sel = $derived(st.reach.find((r) => r.node === selected));
-	const selSeries = $derived(perNode.get(selected)?.value ?? null);
-	const kinds = $derived([
-		...new Set(s.probes.map((p) => (p.kind === 'http' && p.tls ? 'https' : p.kind)))
-	]);
-	const stats = (x: Series | null | undefined) => {
-		const v = points(x).flatMap((p) => (p[1] == null ? [] : [p[1]]));
-		return { p50: median(v), max: v.length ? Math.max(...v) : null };
+	const lines = $derived(asked.value?.nodes ?? []);
+	/** the nodes that check it, in the fleet's order, whether or not their readings are here yet */
+	const nodes = $derived.by(() => {
+		const from = new Set(service.probes.flatMap((p) => p.views.map((v) => v.node)));
+		return fleet.nodes.map((n) => n.name).filter((n) => from.has(n));
+	});
+	const failing = (at: Ms, node: string) =>
+		lines.find((l) => l.node === node)?.failing.some(([a, b]) => a <= at && at <= b) ?? false;
+	const node = (name: string): { health: Health; say: string } => {
+		const values = lines.find((l) => l.node === name)?.values;
+		const past = time.past;
+		if (past === null) {
+			const views = service.probes.flatMap((p) => p.views.filter((v) => v.node === name));
+			if (views.some((v) => !v.ok)) return { health: 'bad', say: 'no answer' };
+			const last = values?.at(-1) ?? values?.at(-2) ?? null;
+			return { health: 'ok', say: say(latency(last)) };
+		}
+		if (failing(past, name)) return { health: 'bad', say: 'no answer' };
+		const value = values && asked.value ? valueAt(asked.value, values, past) : null;
+		return { health: value === null ? 'unknown' : 'ok', say: say(latency(value)) };
 	};
-	const result = (ok: boolean | null) =>
-		ok === null
-			? 'not probed'
-			: ok
-				? `${s.probes.length === 1 ? 'probe' : `${s.probes.length} probes`} ok`
-				: 'timeout';
-	const beat = $derived(
-		s.heartbeat &&
-			`heartbeat ${s.heartbeat.state}${s.heartbeat.healthy_at ? ` · last healthy ${when(s.heartbeat.healthy_at, snap.at)}` : ''}`
+	/** one scale for every node, so that one can be told slower than another */
+	const top = $derived.by(() => {
+		const known = lines.flatMap((l) => l.values.filter((v) => v !== null)).sort((a, b) => a - b);
+		return (known[Math.ceil(known.length * 0.975) - 1] ?? 0) * 1.15;
+	});
+
+	const percent = (share: number) => `${+(Math.floor(share * 1000) / 10).toFixed(1)}%`;
+	const passed = $derived.by(() => {
+		const grid = history.trends;
+		if (!trend || !grid) return null;
+		const { from, to } = time.window;
+		const part = trend.up
+			.slice(Math.max(0, indexAt(grid, from)), indexAt(grid, to) + 1)
+			.filter((v) => v !== null);
+		return part.length ? part.reduce((sum, v) => sum + v, 0) / part.length : null;
+	});
+	const read = (at: Ms) => {
+		const share = trend && history.trends ? valueAt(history.trends, trend.up, at) : null;
+		return share === null ? 'Not measured' : `${percent(share)} passed`;
+	};
+	const watched = $derived(
+		service.probes.length ? 'Checks passed' : service.heartbeat ? 'Heartbeat' : 'Unit running'
 	);
-	const unitDot = $derived(
-		s.unit?.state === 'active'
-			? 'ok'
-			: s.unit?.state === 'failed'
-				? 'bad'
-				: s.unit?.state === 'activating'
-					? 'acc'
-					: 'idle'
-	);
+
+	const certs = $derived([
+		...new Map(
+			service.probes.flatMap((p) =>
+				p.cert_expires_at === null ? [] : [[hostOf(p.target), p.cert_expires_at] as const]
+			)
+		)
+	]);
+	const unit = $derived(service.unit);
+	const beat = $derived(service.heartbeat);
+	const machineHref = $derived(`/machines/${encodeURIComponent(service.machine)}`);
+	const KINDS = { http: 'HTTP', tcp: 'TCP', smtp: 'SMTP', imap: 'IMAP', dns: 'DNS' };
 </script>
 
-<div class="tb">
-	<div class="k">
-		Service · {probed
-			? `${kinds.join(', ')} probe${s.probes.length === 1 ? '' : 's'}`
-			: 'no probes'}
-	</div>
-	<h1 class="m">{s.name}</h1>
-	<div class="sub">
-		{hosts ? `${hosts}, ` : ''}served {#if s.unit}by <span class="m">{s.unit.name}</span>{/if}
-		on <a class="m ul" href={href({ screen: 'machine', name: s.machine })}>{s.machine}</a>
-	</div>
-	<div class="st">
-		<Dot s={st.dot} />
-		{#if st.reached}
-			{st.reached.ok} of {st.reached.of} nodes reach it{st.failing.length
-				? ` · ${timesOut(st.failing, snap.at)}`
-				: ''}
-		{:else if beat && (st.stale || !s.unit)}
-			{beat}
-		{:else}
-			{s.unit ? `${s.unit.name} ${s.unit.state}` : 'nothing to probe'}{s.unit?.since
-				? ` since ${when(s.unit.since, snap.at)}`
-				: ''}
-		{/if}
+<div class="page" data-service="{service.machine}/{service.name}">
+	<Title health={it.health} title={service.name}>
+		{it.say}{#if time.past === null && it.since !== null && it.health !== 'ok'}{' '}for {dur(
+				clock.minute - it.since
+			)}{:else if it.health === 'ok' && nodes.length && time.past === null}, reached by {nodes.length ===
+			1
+				? nodes[0]
+				: `all ${nodes.length} nodes`}{/if}
+	</Title>
+	{#if viewport.phone}<div class="bar">
+			<h2>History</h2>
+			<Range />
+		</div>{/if}
+
+	<div class="columns">
+		<div>
+			<Track short>
+				{#snippet name()}
+					{watched}<b class="m">{passed === null ? '–' : percent(passed)}</b>
+				{/snippet}
+				<Axis {read}>
+					<div class="checks"><Checks grid={history.trends} values={trend?.up ?? null} /></div>
+				</Axis>
+			</Track>
+			{#each nodes as from (from)}
+				{@const how = node(from)}
+				{@const line = lines.find((l) => l.node === from)}
+				<Track>
+					{#snippet name()}
+						<Glyph is={how.health} size={10} />from {from}
+						<b class="m" class:is-bad={how.health === 'bad'}>{how.say}</b>
+					{/snippet}
+					<Lane
+						label="Latency from {from}"
+						metric="latency"
+						grid={asked.value}
+						lines={line ? [line] : []}
+						least={top}
+						read={(at) =>
+							failing(at, from)
+								? 'no answer'
+								: say(latency(line && asked.value ? valueAt(asked.value, line.values, at) : null))}
+					/>
+				</Track>
+			{/each}
+			{#if host}
+				{#each ['cpu', 'mem'] as const as lane (lane)}
+					{@const vitals = seen.vitals(host.name)}
+					<Track>
+						{#snippet name()}
+							{host.name}
+							{lane === 'cpu' ? 'CPU' : 'memory'}
+							<b class="m">{say(measure(lane).write(vitals && measure(lane).read(vitals)))}</b>
+						{/snippet}
+						<MachineLane machine={host} name={lane} />
+					</Track>
+				{/each}
+			{/if}
+			{#if unit}<Peek of={{ machine: [service.machine], unit: [unit.name] }} />{/if}
+		</div>
+		<aside>
+			{#if service.probes.length}
+				<section>
+					<h2>Checked at</h2>
+					{#each service.probes as p (p.kind + p.target)}
+						<p class="target">
+							<b>{KINDS[p.kind]}</b><span class="m">{targetName(p.target)}</span>
+						</p>
+					{/each}
+				</section>
+			{/if}
+			<section>
+				<h2>Runs as<AsOfNow /></h2>
+				<Facts
+					of={[
+						['Machine', service.machine, machineHref],
+						unit && ['Unit', unit.name],
+						unit && ['State', unit.state],
+						unit?.since != null && ['Since', when(unit.since, clock.minute)],
+						beat && ['Heartbeat', `${beat.state}, due every ${dur(beat.within_ms)}`],
+						beat?.healthy_at != null && ['Last heard', when(beat.healthy_at, clock.minute)]
+					]}
+				/>
+			</section>
+			{#if certs.length}
+				<section>
+					<h2>{certs.length > 1 ? 'Certificates' : 'Certificate'}</h2>
+					{#each certs as [name, until] (name)}
+						{@const left = Math.max(0, Math.floor((until - clock.minute) / DAY))}
+						<div class="cert">
+							<span class="ell">{name}</span>
+							<b class:is-warn={left < 21}>{count(left, 'day')}</b>
+							<small>until {day(until)}</small>
+						</div>
+					{/each}
+				</section>
+			{/if}
+			<section>
+				<h2>What happened</h2>
+				<Happened
+					of={(m) => m.machine === service.machine && m.services.includes(service.name)}
+					most={8}
+				/>
+			</section>
+		</aside>
 	</div>
 </div>
-{#if alerts.length}
-	<div class="bands">
-		{#each alerts as a (a.id)}<Band alert={a} nodes={snap.nodes} now={snap.at} />{/each}
-	</div>
-{/if}
 
-{#if probed}
-	<Label label="Probe map" value="tap a node" />
-	<ProbeMap
-		reach={st.reach}
-		name={s.name}
-		sub="{s.machine}{s.unit ? ` · ${s.unit.name}` : ''}"
-		wide={layout.desk}
-		bind:selected
-	/>
-	<Choices options={RANGES} on={range} pick={(r) => (range = r)} />
-	<Label
-		label="Latency from {selected}"
-		value={sel?.ok === false
-			? `timeout since ${when(sel.since!, snap.at)}`
-			: `${latency(sel?.latency ?? null)} now`}
-		tone={sel?.ok === false ? 'bad' : ''}
-	/>
-	{#if selSeries}
-		<Chart
-			lines={selSeries.data.kind === 'lines' ? selSeries.data.lines : []}
-			from={selSeries.from}
-			to={selSeries.to}
-			now={snap.at}
-			fmt={latency}
-			area
-			failing={selSeries.failing}
-			h={layout.desk ? 120 : 96}
-			days={range === '7d'}
-		/>
-	{:else}
-		<div class="ch" style:--h="{layout.desk ? 120 : 96}px"></div>
-	{/if}
-
-	<Label label="From each node" value="now · last {range}" />
-	{#if layout.desk}
-		<table class="tbl">
-			<thead>
-				<tr>
-					<th></th><th>node</th><th>result</th><th class="n">now</th><th class="n">
-						p50 {range}
-					</th><th class="n">max {range}</th><th class="n">{range}</th>
-				</tr>
-			</thead>
-			<tbody>
-				{#each st.reach as r (r.node)}
-					{@const x = perNode.get(r.node)?.value}
-					{@const v = stats(x)}
-					<tr
-						class:sel={r.node === selected}
-						data-node={r.node}
-						onclick={() => (selected = r.node)}
-					>
-						<td><Dot s={r.ok === false ? 'bad' : r.ok ? 'ok' : 'idle'} /></td>
-						<td class="m nm">{r.node}</td>
-						<td class:bad={r.ok === false}>{result(r.ok)}</td>
-						<td class="n m" class:bad={r.ok === false}>
-							{r.ok === null ? '—' : latency(r.latency)}
-						</td>
-						<td class="n m">{latency(v.p50)}</td>
-						<td class="n m">{latency(v.max)}</td>
-						<td class="n" class:bad={r.ok === false}><Spark points={points(x)} w={96} h={16} /></td>
-					</tr>
-				{/each}
-			</tbody>
-		</table>
-	{:else}
-		{#each st.reach as r (r.node)}
-			<button
-				class="row"
-				class:sel={r.node === selected}
-				data-node={r.node}
-				onclick={() => (selected = r.node)}
-			>
-				<Dot s={r.ok === false ? 'bad' : r.ok ? 'ok' : 'idle'} />
-				<div>
-					<div class="rh"><span class="nm m">{r.node}</span></div>
-					<div class="sb" class:bad={r.ok === false} class:mute={r.ok !== false}>
-						{result(r.ok)}{r.ok ? ` · ${latency(r.latency)}` : ''}
-					</div>
-				</div>
-				<span class="rt" class:bad={r.ok === false}>
-					<Spark points={points(perNode.get(r.node)?.value)} w={112} h={24} />
-				</span>
-			</button>
-		{/each}
-	{/if}
-
-	<Label label="Latency, all nodes" value="median and range" />
-	{#if band.value?.data.kind === 'band'}
-		<Chart
-			band={band.value.data.points}
-			from={band.value.from}
-			to={band.value.to}
-			now={snap.at}
-			fmt={latency}
-			failing={band.value.failing}
-			h={96}
-			days={range === '7d'}
-		/>
-	{:else}
-		<div class="ch" style:--h="96px"></div>
-	{/if}
-{/if}
-
-<Label label="Unit" />
-<dl class="kv">
-	{#if s.unit}
-		<div>
-			<dt>unit</dt>
-			<dd class="m">{s.unit.name}</dd>
-		</div>
-		<div>
-			<dt>state</dt>
-			<dd class={unitDot === 'ok' ? 'ok' : unitDot === 'bad' ? 'bad' : ''}>{s.unit.state}</dd>
-		</div>
-	{:else}
-		<div>
-			<dt>unit</dt>
-			<dd class="mute">none of its own</dd>
-		</div>
-	{/if}
-	<div>
-		<dt>on</dt>
-		<dd><a class="m ul" href={href({ screen: 'machine', name: s.machine })}>{s.machine}</a></dd>
-	</div>
-	{#if s.unit?.since}<div>
-			<dt>since</dt>
-			<dd class="m">{when(s.unit.since, snap.at)}</dd>
-		</div>{/if}
-	{#if s.heartbeat}
-		<div>
-			<dt>heartbeat</dt>
-			<dd class:ok={s.heartbeat.state === 'fresh'} class:bad={st.stale}>{s.heartbeat.state}</dd>
-		</div>
-		<div>
-			<dt>gauge</dt>
-			<dd class="m ell">{s.heartbeat.metric}</dd>
-		</div>
-		{#if s.heartbeat.healthy_at}<div>
-				<dt>last healthy</dt>
-				<dd class="m">{when(s.heartbeat.healthy_at, snap.at)}</dd>
-			</div>{/if}
-		<div>
-			<dt>within</dt>
-			<dd class="m">{dur(s.heartbeat.within_ms)}</dd>
-		</div>
-	{/if}
-	{#each s.probes as p (p.target)}
-		<div>
-			<dt>{p.kind} probe</dt>
-			<dd class="m ell">{p.target}</dd>
-		</div>
-	{/each}
-</dl>
-
-{#if !layout.desk}
-	<Label label="Recent logs" value="all in the sheet" />
-	<Lines lines={recent.lines} />
-{/if}
+<style>
+	b {
+		margin-left: auto;
+		font-weight: 400;
+	}
+	.checks {
+		position: absolute;
+		inset: 10px 0;
+	}
+	.target {
+		display: flex;
+		gap: 10px;
+		padding: 2px 0;
+	}
+	.target b {
+		width: 36px;
+		margin: 0;
+		color: var(--mute);
+		font-size: 12px;
+		line-height: 20px;
+		flex: none;
+	}
+	.target span {
+		font-size: 12px;
+		line-height: 20px;
+		overflow-wrap: anywhere;
+	}
+	.cert {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		padding: 2px 0 6px;
+		font-size: 13px;
+	}
+	small {
+		color: var(--mute);
+		font-size: 12px;
+	}
+	@media (max-width: 760px) {
+		.cert {
+			font-size: 15px;
+		}
+		.target span,
+		small {
+			font-size: 13px;
+		}
+	}
+</style>

@@ -1,199 +1,327 @@
-<!--
-	The fleet. While something fires: how many things need you, and a severity band for each.
-	Otherwise a calm title. Then every machine and service, and what resolved today; on desktop
-	the machines and services are tables.
--->
+<!-- The fleet at the moment on screen: how it is in one line, every machine, every service. -->
 <script lang="ts">
-	import { untrack } from 'svelte';
-	import { seriesUrl, servicePath, Load } from '#lib/api.svelte.ts';
-	import Band from '#lib/alert/Band.svelte';
-	import AlertRow from '#lib/alert/AlertRow.svelte';
-	import { date, hm, latency, load, pct, dur } from '#lib/derive/format.ts';
-	import {
-		byPresence,
-		checkWord,
-		firingOf,
-		headline,
-		machineDot,
-		machineTally,
-		presence,
-		resolvedOf,
-		serviceStatus
-	} from '#lib/derive/status.ts';
-	import { href, router, type Route } from '#lib/router.svelte.ts';
-	import MachineRow from '#lib/rows/MachineRow.svelte';
-	import ServiceRow from '#lib/rows/ServiceRow.svelte';
-	import Dot from '#lib/ui/Dot.svelte';
-	import Gauge from '#lib/ui/Gauge.svelte';
-	import Label from '#lib/ui/Label.svelte';
-	import { layout } from '#lib/ui/layout.svelte.ts';
-	import Spark from '#lib/ui/Spark.svelte';
-	import { parseSeries } from '#lib/wire/parse.ts';
-	import type { Series, Snapshot } from '#lib/wire/types.ts';
+	import { clock } from '#lib/data/clock.svelte.ts';
+	import { fleet } from '#lib/data/fleet.svelte.ts';
+	import { history } from '#lib/data/history.svelte.ts';
+	import { seen } from '#lib/data/seen.svelte.ts';
+	import { count, dur, hm, sameDay, when } from '#lib/derive/format.ts';
+	import { LANES, type LaneName } from '#lib/derive/measures.ts';
+	import type { Moment } from '#lib/derive/moments.ts';
+	import { byPresence, problems, type Health } from '#lib/derive/status.ts';
+	import { fleetStood } from '#lib/derive/stood.ts';
+	import { watch } from '#lib/derive/watch.ts';
+	import DialCell from '#lib/fleet/DialCell.svelte';
+	import Rests from '#lib/fleet/Rests.svelte';
+	import Services from '#lib/fleet/Services.svelte';
+	import Table from '#lib/fleet/Table.svelte';
+	import Tracks from '#lib/fleet/Tracks.svelte';
+	import Happened from '#lib/time/Happened.svelte';
+	import Range from '#lib/time/Range.svelte';
+	import { visit } from '#lib/time/steps.svelte.ts';
+	import { time } from '#lib/time/time.svelte.ts';
+	import Choice from '#lib/ui/Choice.svelte';
+	import Glyph from '#lib/ui/Glyph.svelte';
+	import { pref } from '#lib/ui/prefs.svelte.ts';
+	import { viewport } from '#lib/ui/viewport.svelte.ts';
 
-	let { snap }: { snap: Snapshot } = $props();
+	const VIEWS = [
+		['dials', 'Dials'],
+		['tracks', 'Tracks'],
+		['table', 'Table']
+	] as const;
+	const LANE_NAMES = ['cpu', 'mem', 'disk', 'load', 'net'] as const satisfies LaneName[];
+	const view = pref('view', ['dials', 'tracks', 'table'], 'dials');
+	const lane = pref('lane', LANE_NAMES, 'cpu');
 
-	const head = $derived(headline(snap));
-	const firing = $derived(firingOf(snap));
-	const resolved = $derived(resolvedOf(snap));
-	const machines = $derived(byPresence(snap.machines));
-	const statuses = $derived(
-		new Map(snap.services.map((s) => [servicePath(s), serviceStatus(s, snap.nodes)]))
-	);
-	const minute = () => Math.floor(snap.at / 60_000);
+	const there = $derived(byPresence(fleet.machines).filter((m) => m.state.kind !== 'resting'));
+	const resting = $derived(fleet.machines.filter((m) => m.state.kind === 'resting'));
+	const wrong = $derived(problems(fleet));
 
-	/** the 6h sparklines of the desktop tables, one series each */
-	const cpu = new Map<string, Load<Series>>();
-	const lat = new Map<string, Load<Series>>();
-	const registry = untrack(() => snap);
-	for (const m of registry.machines)
-		cpu.set(
-			m.name,
-			new Load(
-				() => (layout.desk ? seriesUrl({ machine: m.name }, 'cpu', '6h') : null),
-				parseSeries,
-				minute
-			)
+	let had = new Set<string>();
+	const watched = $derived.by(() => {
+		const list = watch(
+			{
+				machines: fleet.machines,
+				services: fleet.services,
+				alerts: fleet.alerts,
+				vitals: fleet.vitals,
+				trends: history.trends,
+				trend: history.service,
+				now: clock.minute
+			},
+			had
 		);
-	for (const s of registry.services)
-		if (s.probes.length)
-			lat.set(
-				servicePath(s),
-				new Load(
-					() => (layout.desk ? seriesUrl({ service: s }, 'latency', '6h') : null),
-					parseSeries,
-					minute
-				)
-			);
+		had = new Set(list.map((w) => w.key));
+		return list;
+	});
 
-	const linePoints = (s: Series | null | undefined) =>
-		s?.data.kind === 'lines' ? (s.data.lines[0]?.points ?? []) : [];
-	const medianPoints = (s: Series | null | undefined) =>
-		s?.data.kind === 'band'
-			? s.data.points.map((p) => [p[0], p[2]] as [number, number | null])
-			: [];
+	const verdict = $derived.by((): { health: Health; title: string; say: string } => {
+		const all = `${count(there.length, 'machine')} and ${count(fleet.services.length, 'service')}`;
+		if (time.past !== null)
+			return {
+				...fleetStood(
+					fleet.machines.map((m) => ({ name: m.name, kind: seen.machine(m).kind })),
+					fleet.services.map((s) => ({ ...s, health: seen.service(s).health }))
+				),
+				say: all
+			};
+		const [first] = wrong;
+		if (!first) return { health: 'ok', title: 'Everything is up', say: all };
+		if (wrong.length > 1)
+			return {
+				health: first.health,
+				title: `${wrong.length} things are wrong`,
+				say: `across ${all}`
+			};
+		const since = first.since === null ? '' : `for ${dur(clock.minute - first.since)}`;
+		return {
+			health: first.health,
+			title: first.title,
+			say: [first.where && `on ${first.where}`, since].filter(Boolean).join(', ') || all
+		};
+	});
+
+	/** what is worth a look now; in the past, what happened nearest to the moment */
+	const near = $derived.by((): Moment[] => {
+		const at = time.past;
+		if (at === null) return [];
+		const far = (m: Moment) => {
+			const to = m.to ?? clock.minute;
+			return m.from <= at && to >= at ? 0 : Math.min(Math.abs(m.from - at), Math.abs(to - at));
+		};
+		return [...history.moments]
+			.sort((a, b) => far(a) - far(b))
+			.slice(0, 3)
+			.sort((a, b) => a.from - b.from);
+	});
+	const at = (m: Moment) =>
+		sameDay(m.from, time.past ?? clock.minute) ? hm(m.from) : when(m.from, clock.minute);
 </script>
 
-<div class="tb">
-	<div class="k">{date(snap.at)} · {hm(snap.at)}</div>
-	{#if head.kind === 'firing'}
-		<h1>
-			<em>{head.count === 1 ? '1 thing' : `${head.count} things`}</em> need{head.count === 1
-				? 's'
-				: ''} you.
-		</h1>
-		<p class="sub">{head.say}</p>
-	{:else}
-		<h1>Fleet</h1>
-		<div class="st"><Dot s={head.dot} />{head.say}</div>
-	{/if}
-</div>
-{#if firing.length}
-	<div class="bands">
-		{#each firing as a (a.id)}<Band alert={a} nodes={snap.nodes} now={snap.at} />{/each}
+<div class="page">
+	<div class="top">
+		<header>
+			<Glyph is={verdict.health} size={18} />
+			<h1>{verdict.title}</h1>
+			<p>{verdict.say}</p>
+		</header>
+		<div class="look">
+			{#if time.past !== null}
+				{#each near as m (m.key)}
+					<button type="button" onclick={() => visit(m)}>
+						<Glyph is={m.health} size={10} /><span class="ell">{m.title} at {at(m)}</span>
+					</button>
+				{/each}
+			{:else}
+				{#each watched.slice(0, 3) as w (w.key)}
+					<a href={w.href}><Glyph is={w.health} size={10} /><span class="ell">{w.say}</span></a>
+				{/each}
+			{/if}
+		</div>
 	</div>
-{/if}
 
-<Label label="Machines" value={machineTally(snap.machines)} />
-{#if layout.desk}
-	<table class="tbl">
-		<thead>
-			<tr>
-				<th></th><th>host</th><th>kind</th><th>cpu, 6h</th><th>mem</th><th>disk</th><th class="n">
-					load
-				</th><th class="n">units</th><th class="n">up</th>
-			</tr>
-		</thead>
-		<tbody>
-			{#each machines as m (m.name)}
-				{@const go = () => router.go({ screen: 'machine', name: m.name })}
-				{#if m.state.kind === 'up'}
-					{@const st = m.state}
-					<tr data-go data-machine={m.name} onclick={go}>
-						<td><Dot s={machineDot(m)} /></td>
-						<td class="m nm"><a href={href({ screen: 'machine', name: m.name })}>{m.name}</a></td>
-						<td>{m.os} · {m.hardware?.arch ?? ''}</td>
-						<td>
-							<span class="gc">
-								<Spark points={linePoints(cpu.get(m.name)?.value)} w={64} h={16} /><span class="m">
-									{pct(st.vitals.cpu)}
-								</span>
-							</span>
-						</td>
-						<td class="m">
-							<div class="gc"><Gauge v={st.vitals.mem} /><span>{pct(st.vitals.mem)}</span></div>
-						</td>
-						<td class="m">
-							<div class="gc"><Gauge v={st.vitals.disk} /><span>{pct(st.vitals.disk)}</span></div>
-						</td>
-						<td class="n m">{load(st.vitals.load1)}</td>
-						<td class="n m" class:bad={st.units.failed.length}>
-							{st.units.failed.length ? `${st.units.failed.length} failed` : st.units.active}
-						</td>
-						<td class="n m">{dur(snap.at - st.booted_at)}</td>
-					</tr>
-				{:else}
-					<tr class="muted" data-go data-machine={m.name} onclick={go}>
-						<td><Dot s={machineDot(m)} /></td>
-						<td class="m"><a href={href({ screen: 'machine', name: m.name })}>{m.name}</a></td>
-						<td>{m.os}{m.always_on ? '' : ' desktop'}</td>
-						<td colspan="6" class:bad={m.state.kind === 'down'}>{presence(m, snap.at)}</td>
-					</tr>
-				{/if}
+	{#if time.past === null && wrong.length > 1}
+		<ul class="wrong">
+			{#each wrong as p (p.key)}
+				<li>
+					<a href={p.href}>
+						<Glyph is={p.health} />
+						<b class="ell">{p.title}</b>
+						{#if p.where}<span>{p.where}</span>{/if}
+						{#if p.since !== null}<time>{dur(clock.minute - p.since)}</time>{/if}
+					</a>
+				</li>
 			{/each}
-		</tbody>
-	</table>
-{:else}
-	{#each machines as m (m.name)}<MachineRow machine={m} now={snap.at} />{/each}
-{/if}
+		</ul>
+	{/if}
 
-<Label
-	label="Services"
-	value={layout.desk ? 'latency now, from each node' : `from ${snap.nodes.length} nodes`}
-/>
-{#if layout.desk}
-	<table class="tbl">
-		<thead>
-			<tr>
-				<th></th><th>service</th><th>unit</th>
-				{#each snap.nodes as n (n.name)}<th class="n">{n.name}</th>{/each}
-				<th class="n">6h</th>
-			</tr>
-		</thead>
-		<tbody>
-			{#each snap.services as s (servicePath(s))}
-				{@const st = statuses.get(servicePath(s))!}
-				{@const to = { screen: 'service', machine: s.machine, name: s.name } satisfies Route}
-				<tr data-go data-service={servicePath(s)} onclick={() => router.go(to)}>
-					<td><Dot s={st.dot} /></td>
-					<td class="m nm"><a href={href(to)}>{s.name}</a></td>
-					<td class:bad={s.unit?.state === 'failed'}>
-						{s.unit ? `${s.unit.name.replace(/\.service$/, '')} · ${s.machine}` : s.machine}
-					</td>
-					{#each st.reach as r (r.node)}
-						<td class="n m" class:bad={r.ok === false}>
-							{r.ok === null ? '—' : latency(r.latency)}
-						</td>
-					{/each}
-					<td class="n" class:warn={st.dot === 'warn'} class:bad={st.dot === 'bad'}>
-						{#if st.reached}<Spark
-								points={medianPoints(lat.get(servicePath(s))?.value)}
-								w={64}
-								h={16}
-							/>{:else}{checkWord(s)}{/if}
-					</td>
-				</tr>
-			{/each}
-		</tbody>
-	</table>
-{:else}
-	{#each snap.services as s (servicePath(s))}<ServiceRow
-			service={s}
-			status={statuses.get(servicePath(s))!}
-		/>{/each}
-{/if}
+	<div class="bar">
+		<h2>Machines</h2>
+		<Choice
+			label="Show machines as"
+			options={VIEWS}
+			value={view.value}
+			choose={(v) => (view.value = v)}
+		/>
+		{#if view.value === 'tracks'}
+			<div class="lanes">
+				<Choice
+					label="Measure"
+					options={LANE_NAMES.map((n) => [n, LANES[n]] as const)}
+					value={lane.value}
+					choose={(v) => (lane.value = v)}
+					wide={viewport.phone}
+				/>
+			</div>
+		{/if}
+	</div>
+	{#if view.value === 'tracks'}
+		<Tracks machines={there} lane={lane.value} />
+	{:else}
+		<div class="panel">
+			{#if view.value === 'dials'}
+				<div class="cells">
+					{#each there as machine (machine.name)}<DialCell {machine} />{/each}
+				</div>
+				<Rests machines={resting} />
+			{:else}
+				<Table machines={[...there, ...resting]} />
+			{/if}
+		</div>
+	{/if}
 
-{#if resolved.length}
-	<Label label="Resolved" value="{resolved.length} in 24h" />
-	{#each resolved as a (a.id)}<AlertRow alert={a} now={snap.at} />{/each}
-{/if}
+	<div class="columns">
+		<section>
+			<div class="bar">
+				<h2>Services</h2>
+				{#if viewport.phone}<Range />{/if}
+			</div>
+			<Services services={fleet.services} />
+		</section>
+		<aside>
+			<div class="bar"><h2>What happened</h2></div>
+			<Happened />
+		</aside>
+	</div>
+</div>
+
+<style>
+	.top {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) var(--aside);
+		column-gap: var(--gap);
+		align-items: center;
+		padding: 24px 0 20px;
+	}
+	header {
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr);
+		column-gap: 12px;
+		align-items: center;
+	}
+	p {
+		grid-column: 2;
+		color: var(--mute);
+	}
+	.look {
+		display: grid;
+		align-content: center;
+		gap: 2px;
+		min-height: 64px;
+	}
+	.look > * {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		min-width: 0;
+		color: var(--ink2);
+		font-size: 13px;
+		line-height: 20px;
+	}
+	.wrong {
+		margin-bottom: 20px;
+		border-bottom: 1px solid var(--rule);
+	}
+	.wrong a {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		height: 40px;
+		border-top: 1px solid var(--rule);
+	}
+	.wrong b {
+		font-weight: 500;
+	}
+	.wrong span,
+	.wrong time {
+		color: var(--mute);
+		font-size: 13px;
+		white-space: nowrap;
+	}
+	.wrong time {
+		margin-left: auto;
+	}
+	.bar > :global(:nth-child(2)) {
+		margin-left: 0;
+	}
+	.lanes {
+		padding-left: 16px;
+		border-left: 1px solid var(--rule);
+	}
+	.panel {
+		margin-top: 4px;
+		border: 1px solid var(--rule);
+		border-radius: 12px;
+		background: var(--panel);
+		overflow: hidden;
+	}
+	.cells,
+	.panel > :global(.rests) {
+		margin: -1px 0 0 -1px;
+	}
+	.cells {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(270px, 1fr));
+	}
+	.columns {
+		margin-top: 24px;
+	}
+	@media (hover: hover) and (pointer: fine) {
+		.look > :hover,
+		.wrong a:hover b {
+			text-decoration: underline;
+			text-decoration-color: var(--mute);
+			text-underline-offset: 3px;
+		}
+	}
+	@media (max-width: 760px) {
+		.top {
+			display: block;
+			padding: 4px 0 8px;
+		}
+		.look {
+			min-height: 0;
+			margin-top: 6px;
+			gap: 0;
+		}
+		.look > * {
+			width: 100%;
+			height: 40px;
+			padding-left: 4px;
+			gap: 12px;
+			font-size: 15px;
+		}
+		.bar {
+			flex-wrap: wrap;
+			justify-content: space-between;
+			padding: 4px 0 8px;
+		}
+		.lanes {
+			width: 100%;
+			padding: 0;
+			border: 0;
+		}
+		.panel {
+			margin: 0 calc(-1 * var(--pad));
+			border-width: 1px 0;
+			border-radius: 0;
+			background: none;
+		}
+		.cells {
+			display: block;
+		}
+		.wrong a {
+			height: 48px;
+		}
+		.columns {
+			margin-top: 16px;
+			display: flex;
+			flex-direction: column;
+			align-items: stretch;
+			gap: 16px;
+		}
+		aside {
+			order: -1;
+		}
+	}
+</style>

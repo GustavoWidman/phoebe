@@ -1,172 +1,299 @@
 <!--
-	An alert, where a notification lands: the severity header across the full width, which
-	nodes see it, its timeline, its details, the series that shows it, its logs, and the other
-	alerts. A resolved alert keeps the same screen without the severity.
+	One alert, where a notification lands: what it is about, how things stood around it, who saw
+	it and who was told. It opens on the time the alert was firing.
 -->
 <script lang="ts">
-	import { Load, alertUrl } from '#lib/api.svelte.ts';
-	import AlertRow from '#lib/alert/AlertRow.svelte';
-	import Band from '#lib/alert/Band.svelte';
-	import Hero from '#lib/alert/Hero.svelte';
-	import On from '#lib/alert/On.svelte';
-	import { date, hms, latency, load, pct, rate } from '#lib/derive/format.ts';
-	import { alertDot } from '#lib/derive/status.ts';
-	import { events, firedAt } from '#lib/derive/timeline.ts';
-	import { LogFeed } from '#lib/log/feed.svelte.ts';
-	import Chart from '#lib/ui/Chart.svelte';
-	import Dot from '#lib/ui/Dot.svelte';
-	import Label from '#lib/ui/Label.svelte';
-	import Lines from '#lib/ui/Lines.svelte';
-	import { layout } from '#lib/ui/layout.svelte.ts';
-	import { parseAlertDetail } from '#lib/wire/parse.ts';
-	import type { Alert, AlertDetail, Metric, Snapshot } from '#lib/wire/types.ts';
+	import { onDestroy, onMount, untrack } from 'svelte';
+	import Bar from '#lib/alerts/Bar.svelte';
+	import Checks from '#lib/charts/Checks.svelte';
+	import MachineLane from '#lib/charts/MachineLane.svelte';
+	import Track from '#lib/charts/Track.svelte';
+	import { Ask } from '#lib/data/ask.svelte.ts';
+	import { clock } from '#lib/data/clock.svelte.ts';
+	import { fleet } from '#lib/data/fleet.svelte.ts';
+	import { history } from '#lib/data/history.svelte.ts';
+	import { alertUrl, alertsUrl, servicePath } from '#lib/data/http.ts';
+	import { seen } from '#lib/data/seen.svelte.ts';
+	import { HOUR, MINUTE, dur, hms, say, sameDay, when } from '#lib/derive/format.ts';
+	import { incidents } from '#lib/derive/incidents.ts';
+	import { measure, type LaneName, type MeasureName } from '#lib/derive/measures.ts';
+	import { alertTitle, endOf, gravity, isFiring } from '#lib/derive/status.ts';
+	import { events } from '#lib/derive/timeline.ts';
+	import Peek from '#lib/logs/Peek.svelte';
+	import { router } from '#lib/router.svelte.ts';
+	import Axis from '#lib/time/Axis.svelte';
+	import { LENGTHS, time } from '#lib/time/time.svelte.ts';
+	import Facts from '#lib/ui/Facts.svelte';
+	import Glyph from '#lib/ui/Glyph.svelte';
+	import Title from '#lib/ui/Title.svelte';
+	import { parseAlertDetail, parseAlerts } from '#lib/wire/parse.ts';
+	import type { Alert } from '#lib/wire/model.ts';
 
-	let { snap, id }: { snap: Snapshot; id: string } = $props();
+	let { id }: { id: string } = $props();
 
-	const detail = new Load<AlertDetail>(
-		() => alertUrl(id),
-		parseAlertDetail,
-		() => snap.at
+	const detail = new Ask(() => alertUrl(id), parseAlertDetail, { every: () => 30_000 });
+	/** a notification names the alert alone, which is its latest firing */
+	const same = (a: Alert, of: string) => a.id.split('-')[0] === of.split('-')[0];
+	const alert = $derived(
+		(id.includes('-') ? fleet.alertBy.get(id) : fleet.alerts.find((a) => same(a, id))) ??
+			detail.value?.alert ??
+			null
 	);
-	const alert = $derived<Alert | null>(
-		snap.alerts.find((a) => a.id === id) ?? detail.value?.alert ?? null
+	const firing = $derived(!!alert && isFiring(alert));
+	const health = $derived(alert ? gravity(alert) : 'warn');
+	const machine = $derived(alert?.machine ? fleet.machineBy.get(alert.machine) : undefined);
+	const service = $derived(
+		alert?.service ? fleet.serviceBy.get(servicePath(alert.service)) : undefined
 	);
-	const timeline = $derived(detail.value?.timeline ?? []);
-	const fired = $derived(firedAt(timeline));
-	const notified = $derived(timeline.find((e) => e.kind === 'notified' && !e.resolved));
-	const resolved = $derived(alert?.state.kind === 'resolved');
-	const others = $derived(snap.alerts.filter((a) => a.id !== id));
-	const logs = new LogFeed(
-		() =>
-			layout.desk || !alert
-				? null
-				: alert.service
-					? { service: alert.service }
-					: alert.machine
-						? { machine: alert.machine }
-						: {},
-		() => false,
-		12
+	const story = $derived(
+		events(detail.value?.timeline ?? [], fleet.nodes.length || alert?.seen_by.length || 0)
+	);
+	const others = $derived.by(() => {
+		const all = incidents(history.alerts, clock.minute);
+		const of = all.find((i) => [i.lead, ...i.rest].some((a) => a.id === alert?.id));
+		if (!of || !alert) return [];
+		// a service checked in two places fires twice, and says the same both times
+		const said = new Set([alertTitle(alert)]);
+		return [of.lead, ...of.rest].filter((a) => {
+			const title = alertTitle(a);
+			return a.id !== alert.id && !said.has(title) && said.add(title);
+		});
+	});
+	/** the other times it fired */
+	const month = new Ask(() => alertsUrl('30d'), parseAlerts, { every: () => 60_000 });
+	const again = $derived(
+		(month.value ?? []).filter((a) => alert && same(a, alert.id) && a.id !== alert.id)
+	);
+	const LISTED = 6;
+	/** the measure the alert is about, or what a machine in trouble shows first */
+	const lanes = $derived<(LaneName & MeasureName)[]>(
+		alert && /disk/i.test(alert.rule) ? ['disk'] : ['cpu', 'mem']
+	);
+	const checks = $derived(
+		service ? history.service(service)?.up : machine ? history.machine(machine.name)?.up : null
 	);
 
-	const METRIC: Record<Metric, { name: string; fmt: (v: number | null) => string; max?: number }> =
-		{
-			cpu: { name: 'CPU', fmt: pct, max: 1 },
-			mem: { name: 'Memory', fmt: pct, max: 1 },
-			disk: { name: 'Disk /', fmt: pct, max: 1 },
-			net: { name: 'Network', fmt: rate },
-			load: { name: 'Load', fmt: load },
-			latency: { name: 'Latency', fmt: latency }
-		};
-	const series = $derived(detail.value?.series ?? null);
-	const subject = $derived(
-		series ? ('machine' in series.of ? series.of.machine : series.of.service.name) : ''
+	/** the window around the alert, and the moment in it, once */
+	let shown = false;
+	function show(a: Alert) {
+		shown = true;
+		if (isFiring(a)) {
+			const needs = (clock.now - a.starts_at) * 1.1;
+			const enough = Object.entries(LENGTHS).find(([, ms]) => ms >= Math.max(needs, HOUR));
+			time.now();
+			time.over((enough?.[0] ?? '30d') as keyof typeof LENGTHS);
+			return;
+		}
+		const to = endOf(a, clock.now);
+		const lasted = to - a.starts_at;
+		const room = Math.max(20 * MINUTE, lasted * 0.75);
+		time.span(a.starts_at - room, to + room, false);
+		time.to(a.starts_at + Math.min(lasted / 2, 12 * MINUTE));
+	}
+	let back = () => {};
+	onMount(() => (back = time.keep()));
+	$effect(() => {
+		const a = alert;
+		if (a && !shown) untrack(() => show(a));
+	});
+	// the way back is to the time one came from; anywhere else keeps the moment
+	onDestroy(() => {
+		if (router.nav.how === 'pop') back();
+	});
+
+	const TOLD = new Set(['alertname', 'severity', 'machine', 'service', 'instance', 'job']);
+	const labels = $derived(
+		Object.entries(alert?.labels ?? {}).filter(([k, v]) => v && !TOLD.has(k))
 	);
+	const e = encodeURIComponent;
+	/** the day is said above; it is worth saying again where it is another */
+	const stamp = (at: number) =>
+		sameDay(at, alert?.starts_at ?? at) ? hms(at) : when(at, clock.minute);
 </script>
 
-{#snippet seenBy(a: Alert)}
-	<Label label="Seen by" value="{a.seen_by.length} of {snap.nodes.length} nodes" />
-	{#each snap.nodes as n (n.name)}
-		{@const seen = a.seen_by.includes(n.name)}
-		{@const at = fired.get(n.name)}
-		<div class="row" data-node={n.name}>
-			<Dot s={seen ? (resolved ? 'off' : alertDot(a)) : 'ok'} />
-			<div><span class="nm m">{n.name}</span></div>
-			<span class="rt">
-				{seen ? (at ? `${resolved ? 'saw it' : 'since'} ${hms(at)}` : 'sees it') : 'not firing'}
-			</span>
-		</div>
-	{/each}
-{/snippet}
-
-{#snippet told()}
-	<Label label="Timeline" />
-	<ul class="tl">
-		{#each events(timeline, snap.nodes.length) as e, i (i)}
-			<li><time>{hms(e.at)}</time><Dot s={e.dot} /><span>{e.text}</span></li>
-		{/each}
-	</ul>
-{/snippet}
-
-{#snippet details(a: Alert)}
-	<Label label="Details" />
-	<dl class="kv">
-		<div>
-			<dt>Rule</dt>
-			<dd class="m">{a.rule} · {a.severity}</dd>
-		</div>
-		<div>
-			<dt>On</dt>
-			<dd><On alert={a} links bare /></dd>
-		</div>
-		<div>
-			<dt>Started</dt>
-			<dd class="m">{date(a.starts_at)} · {hms(a.starts_at)}</dd>
-		</div>
-		{#if a.state.kind === 'resolved'}<div>
-				<dt>Ended</dt>
-				<dd class="m">{date(a.state.at)} · {hms(a.state.at)}</dd>
-			</div>{/if}
-		<div>
-			<dt>Notified</dt>
-			<dd class="m">
-				{notified
-					? `${hms(notified.at)} · by ${notified.kind === 'notified' ? notified.by : ''}`
-					: a.severity === 'page'
-						? 'not yet'
-						: 'no push: info stays in the app'}
-			</dd>
-		</div>
-	</dl>
-{/snippet}
-
 {#if alert}
-	<Hero {alert} now={snap.at} />
-	{#if layout.desk}
-		<div class="two">
-			<div>{@render told()}</div>
-			<div>{@render seenBy(alert)}{@render details(alert)}</div>
+	{@const until = endOf(alert, clock.minute)}
+	<div class="page" data-alert={alert.id}>
+		<Title health={firing ? health : 'ok'} title={alertTitle(alert)}>
+			{#if firing}Firing for {dur(clock.minute - alert.starts_at)}, since {when(
+					alert.starts_at,
+					clock.minute
+				)}{:else}Over. It lasted {dur(until - alert.starts_at)}, until {when(
+					until,
+					clock.minute
+				)}{/if}
+		</Title>
+
+		<div class="columns">
+			<div>
+				<Track short>
+					{#snippet name()}Firing{/snippet}
+					<Bar lead={[[alert.starts_at, until]]} {health} />
+				</Track>
+				{#if checks}
+					<Track short>
+						{#snippet name()}{service
+								? `Checks of ${service.name}`
+								: `${alert.machine} answers`}{/snippet}
+						<Axis>
+							<div class="checks"><Checks grid={history.trends} values={checks} /></div>
+						</Axis>
+					</Track>
+				{/if}
+				{#if machine}
+					{@const vitals = seen.vitals(machine.name)}
+					{#each lanes as lane (lane)}
+						<Track>
+							{#snippet name()}
+								{measure(lane).label} of {machine.name}
+								<b class="m">{say(measure(lane).write(vitals && measure(lane).read(vitals)))}</b>
+							{/snippet}
+							<MachineLane {machine} name={lane} />
+						</Track>
+					{/each}
+				{/if}
+
+				<section class="story">
+					<div class="bar"><h2>How it went</h2></div>
+					<ol>
+						{#each story as event, i (i)}
+							<li>
+								<time class="m">{stamp(event.at)}</time>
+								<Glyph is={event.health ?? 'note'} size={10} />
+								<span>{event.text}</span>
+							</li>
+						{/each}
+					</ol>
+					{#if detail.failed}<p class="mute">{detail.failed}</p>{/if}
+				</section>
+				{#if service?.unit}
+					<Peek of={{ machine: [service.machine], unit: [service.unit.name] }} />
+				{:else if alert.machine}
+					<Peek of={{ machine: [alert.machine] }} />
+				{/if}
+			</div>
+			<aside>
+				<section>
+					<h2>About</h2>
+					{#if alert.summary}<p class="summary">{alert.summary}</p>{/if}
+					<Facts
+						of={[
+							alert.machine && ['Machine', alert.machine, `/machines/${e(alert.machine)}`],
+							alert.service && [
+								'Service',
+								alert.service.name,
+								`/machines/${e(alert.service.machine)}/services/${e(alert.service.name)}`
+							],
+							['Rule', alert.rule],
+							['Severity', alert.severity === 'page' ? 'pages you' : 'only shown here'],
+							['Seen by', alert.seen_by.join(', ')],
+							...labels.map(([k, v]) => [k, v] as const)
+						]}
+					/>
+				</section>
+				{#if others.length}
+					<section>
+						<h2>With it</h2>
+						{#each others as a (a.id)}
+							<a class="other" href="/alerts/{a.id}" data-replace>
+								<Glyph is={gravity(a)} size={10} />
+								<span class="ell">{alertTitle(a)}</span>
+							</a>
+						{/each}
+					</section>
+				{/if}
+				{#if again.length}
+					<section>
+						<h2>{again.length === 1 ? 'Once more' : `${again.length} more times`} in 30 days</h2>
+						{#each again.slice(0, LISTED) as a (a.id)}
+							<a class="other m" href="/alerts/{a.id}" data-replace>
+								<span>{when(a.starts_at, clock.minute)}</span>
+								<span class="mute">{dur(endOf(a, clock.minute) - a.starts_at)}</span>
+							</a>
+						{/each}
+						{#if again.length > LISTED}
+							<a class="other" href="/alerts">All alerts</a>
+						{/if}
+					</section>
+				{/if}
+			</aside>
 		</div>
-	{:else}
-		{@render seenBy(alert)}
-		{@render told()}
-		{@render details(alert)}
-	{/if}
-	{#if series}
-		{@const m = METRIC[series.metric]}
-		<Label label="{m.name}, {subject}" value="dashed line: fired" />
-		<Chart
-			lines={series.data.kind === 'lines' ? series.data.lines : []}
-			band={series.data.kind === 'band' ? series.data.points : undefined}
-			from={series.from}
-			to={series.to}
-			now={snap.at}
-			fmt={m.fmt}
-			max={m.max}
-			area
-			mark={alert.starts_at}
-			failing={series.failing}
-			h={100}
-		/>
-	{/if}
-	{#if !layout.desk}
-		<Label label="Logs" value="newest" />
-		<Lines lines={logs.lines} />
-	{/if}
-	{#if others.length}
-		<Label label="Other alerts" />
-		{#each others as a (a.id)}
-			{#if a.state.kind === 'firing'}<Band
-					alert={a}
-					nodes={snap.nodes}
-					now={snap.at}
-				/>{:else}<AlertRow alert={a} now={snap.at} />{/if}
-		{/each}
-	{/if}
+	</div>
 {:else if detail.failed}
-	<div class="tb">
-		<div class="k">Alert</div>
-		<h1>Not found</h1>
-		<p class="sub">No node knows this alert any more. It may have resolved more than a week ago.</p>
+	<div class="page gone">
+		<h1>This alert is not kept any more</h1>
+		<p><a class="btn" href="/alerts">All alerts</a></p>
 	</div>
 {/if}
+
+<style>
+	b {
+		margin-left: auto;
+		font-weight: 400;
+	}
+	.checks {
+		position: absolute;
+		inset: 10px 0;
+	}
+	.story {
+		margin-top: 16px;
+		min-height: 120px;
+	}
+	li {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		min-height: 28px;
+		font-size: 13px;
+	}
+	li time {
+		min-width: 66px;
+		color: var(--mute);
+		font-size: 12px;
+		white-space: nowrap;
+	}
+	.summary {
+		margin-bottom: 10px;
+		color: var(--ink2);
+		font-size: 13px;
+		overflow-wrap: anywhere;
+	}
+	.other {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		height: 28px;
+		margin: 0 -8px;
+		padding: 0 8px;
+		border-radius: 8px;
+		font-size: 13px;
+	}
+	.gone {
+		padding-top: 72px;
+	}
+	.gone p {
+		margin-top: 20px;
+	}
+	@media (hover: hover) and (pointer: fine) {
+		.other:hover {
+			background: var(--press);
+		}
+	}
+	@media (max-width: 760px) {
+		li {
+			min-height: 36px;
+			font-size: 15px;
+		}
+		li {
+			align-items: baseline;
+			padding: 6px 0;
+		}
+		.summary,
+		.other {
+			font-size: 15px;
+		}
+		.other {
+			height: 46px;
+		}
+	}
+</style>

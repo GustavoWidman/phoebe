@@ -2,8 +2,8 @@ import { expect, test } from 'vitest';
 
 // the router module listens on window; parse and href are pure
 globalThis.addEventListener ??= () => {};
-const history = { state: null, replaceState() {}, pushState() {} };
-Object.assign(globalThis, { history, location: { pathname: '/' } });
+const history = { state: null, scrollRestoration: 'auto', replaceState() {}, pushState() {} };
+Object.assign(globalThis, { history, location: { pathname: '/', search: '' } });
 const { href, parse } = await import('./router.svelte.ts');
 
 test('every screen round-trips through its path', () => {
@@ -13,6 +13,7 @@ test('every screen round-trips through its path', () => {
 		{ screen: 'service', machine: 'oracle-2', name: 'portfolio' },
 		{ screen: 'service', machine: 'oracle-1', name: 'a/b c' },
 		{ screen: 'alert', id: '0dc6658a43bd5ed1' },
+		{ screen: 'alerts' },
 		{ screen: 'logs' },
 		{ screen: 'device' }
 	] as const)
