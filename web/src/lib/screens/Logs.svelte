@@ -203,7 +203,7 @@
 		bind:this={list}
 		{feed}
 		folded={folds.value === 'yes'}
-		still={paused || (!viewport.phone && !!opened)}
+		{paused}
 		moment={feed.answers?.until ?? null}
 		{marks}
 		opened={opened?.id ?? null}

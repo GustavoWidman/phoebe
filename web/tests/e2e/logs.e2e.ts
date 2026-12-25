@@ -112,6 +112,26 @@ test('the log follows what is written, and holds still while one reads', async (
 	await expect(first).not.toHaveAttribute('data-id', held!, { timeout: 20_000 });
 });
 
+test('lines that arrive while one is open wait behind a button', async ({
+	page,
+	fleet
+}, info) => {
+	test.skip(info.project.name === 'phone', 'an open line covers the log there');
+	await page.goto('/logs');
+	const first = lines(page).first();
+	const was = await first.getAttribute('data-id');
+	await first.click();
+	const line = page.getByRole('complementary', { name: 'Log line' });
+	await expect(line).toBeVisible();
+	await fleet.seek(0, 20);
+	const waiting = log(page).getByRole('button', { name: /^\d+ new lines?$/ });
+	await expect(waiting).toBeVisible({ timeout: 20_000 });
+	await expect(first).toHaveAttribute('data-id', was!);
+	await waiting.click();
+	await expect(first).not.toHaveAttribute('data-id', was!);
+	await expect(line).toBeVisible();
+});
+
 test('a line opens whole, with what its unit wrote around it', async ({ page, fleet: _ }, info) => {
 	await page.goto('/logs?q=unreachable');
 	await lines(page).first().click();
