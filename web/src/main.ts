@@ -1,7 +1,7 @@
 import { mount } from 'svelte';
 import '#lib/ui/fonts.css';
 import '#lib/ui/tokens.css';
-import '#lib/ui/app.css';
+import '#lib/ui/base.css';
 import '#lib/ui/theme.svelte.ts';
 import { renew } from '#lib/auth/access.ts';
 import { parse, router } from '#lib/router.svelte.ts';

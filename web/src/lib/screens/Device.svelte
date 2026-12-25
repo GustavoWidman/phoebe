@@ -1,61 +1,138 @@
-<!--
-	This device: the theme it shows, its session, its notifications, and the build and node it
-	reads.
--->
+<!-- This device: who is signed in on it, how it looks, what it is told; and the nodes. -->
 <script lang="ts">
 	import { account } from '#lib/auth/account.svelte.ts';
-	import { name } from '#lib/auth/device.ts';
-	import { date } from '#lib/derive/format.ts';
-	import Choices from '#lib/ui/Choices.svelte';
-	import Label from '#lib/ui/Label.svelte';
-	import { THEMES, themes } from '#lib/ui/theme.svelte.ts';
-	import type { Snapshot } from '#lib/wire/types.ts';
+	import { clock } from '#lib/data/clock.svelte.ts';
+	import { fleet } from '#lib/data/fleet.svelte.ts';
+	import { date, dur } from '#lib/derive/format.ts';
+	import Notifications from '#lib/push/Notifications.svelte';
+	import { KEYS } from '#lib/shell/keys.svelte.ts';
+	import Choice from '#lib/ui/Choice.svelte';
+	import Facts from '#lib/ui/Facts.svelte';
+	import Glyph from '#lib/ui/Glyph.svelte';
+	import { noun } from '#lib/ui/platform.ts';
+	import { themes } from '#lib/ui/theme.svelte.ts';
+	import { viewport } from '#lib/ui/viewport.svelte.ts';
 
-	let { snap }: { snap: Snapshot } = $props();
-
-	const session = $derived(account.live ? account.session : null);
+	const THEMES = [
+		['auto', 'System'],
+		['light', 'Light'],
+		['dark', 'Dark']
+	] as const;
+	const viewer = $derived(account.live ? account.session!.viewer : null);
+	const word = noun();
+	const PARTS = [
+		['prometheus', 'Prometheus'],
+		['loki', 'Loki'],
+		['alertmanager', 'Alertmanager'],
+		['blackbox', 'Blackbox']
+	] as const;
 </script>
 
-<div class="tb">
-	<div class="k">Device</div>
-	<h1>This device</h1>
-	<p class="sub">How phoebe looks here, who it reads as, and what it tells you.</p>
+<div class="page">
+	<h1>This {word}</h1>
+	<div class="columns">
+		<div class="main">
+			<section>
+				<h2>Appearance</h2>
+				<Choice label="Theme" options={THEMES} value={themes.theme} choose={(t) => themes.set(t)} />
+			</section>
+			<Notifications name={viewer?.device ?? word} />
+			{#if viewer}
+				<section>
+					<h2>Session</h2>
+					<Facts
+						of={[
+							['Signed in as', viewer.login],
+							['Device', viewer.device],
+							[
+								'Until',
+								`${date(viewer.expires_at)}, ${dur(viewer.expires_at - clock.minute)} from now`
+							]
+						]}
+					/>
+				</section>
+			{/if}
+		</div>
+		<aside>
+			<section>
+				<h2>Nodes</h2>
+				{#each fleet.nodes as node (node.name)}
+					{@const down = PARTS.filter(([part]) => !node[part]).map(([, say]) => say)}
+					<p>
+						<Glyph
+							is={!down.length ? 'ok' : down.length === PARTS.length ? 'bad' : 'warn'}
+							size={10}
+						/>
+						{node.name}
+						<span>
+							{down.length === PARTS.length
+								? 'does not answer'
+								: down.length
+									? `without ${down.join(', ')}`
+									: node.name === fleet.servedBy
+										? 'serves this page'
+										: ''}
+						</span>
+					</p>
+				{/each}
+			</section>
+			{#if !viewport.phone}
+				<section>
+					<h2>Keys</h2>
+					<dl>
+						{#each KEYS as [key, does] (key)}
+							<dt class="m">{key}</dt>
+							<dd>{does}</dd>
+						{/each}
+					</dl>
+				</section>
+			{/if}
+		</aside>
+	</div>
 </div>
-<Label label="Theme" value={themes.theme === 'auto' ? 'follows the system' : themes.theme} />
-<Choices options={THEMES} on={themes.theme} pick={(t) => themes.set(t)} />
-<Label label="Session" value={session ? `until ${date(session.viewer.expires_at)}` : 'none'} />
-<dl class="kv" data-session>
-	{#if session}
-		<div>
-			<dt>account</dt>
-			<dd>{session.viewer.login}</dd>
-		</div>
-		<div>
-			<dt>device</dt>
-			<dd class="m">{session.viewer.device}</dd>
-		</div>
-		<div>
-			<dt>signed in via</dt>
-			<dd><span class="m">{name(session.via)}</span> <span class="mute">· tailnet</span></dd>
-		</div>
-	{:else}
-		<div>
-			<dt>access</dt>
-			<dd>Open to anyone who reaches this address</dd>
-		</div>
-	{/if}
-</dl>
-{#await import('#lib/push/Notifications.svelte') then m}
-	<m.default name={session?.viewer.device ?? 'this device'} />
-{/await}
-<Label label="Served by" />
-<dl class="kv">
-	<div>
-		<dt>node</dt>
-		<dd class="m">{snap.served_by}</dd>
-	</div>
-	<div>
-		<dt>schema</dt>
-		<dd class="m">{snap.schema}</dd>
-	</div>
-</dl>
+
+<style>
+	h1 {
+		padding: 24px 0 20px;
+	}
+	.main {
+		display: grid;
+		gap: 28px;
+		max-width: 560px;
+	}
+	h2 {
+		margin-bottom: 8px;
+	}
+	aside p {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		height: 28px;
+		font-size: 13px;
+	}
+	aside span {
+		margin-left: auto;
+		color: var(--mute);
+	}
+	dl {
+		display: grid;
+		grid-template-columns: 52px 1fr;
+		gap: 6px 12px;
+		font-size: 13px;
+	}
+	dt {
+		color: var(--mute);
+		font-size: 12px;
+		line-height: 19px;
+		white-space: pre;
+	}
+	@media (max-width: 760px) {
+		h1 {
+			padding: 4px 0 20px;
+		}
+		aside p {
+			height: 40px;
+			font-size: 15px;
+		}
+	}
+</style>

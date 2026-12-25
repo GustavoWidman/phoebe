@@ -17,7 +17,6 @@ export type Health =
 	/** nothing is known: its machine does not answer */
 	| 'unknown';
 
-
 export const isFiring = (a: Alert) => a.state.kind === 'firing';
 /** how grave it is, or was: a `page` alert reaches the phone, the others only show here */
 export const gravity = (...alerts: readonly Alert[]): 'bad' | 'warn' =>
