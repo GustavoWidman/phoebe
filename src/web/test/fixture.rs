@@ -177,7 +177,8 @@ async fn a_seek_reaches_an_open_stream() {
     let mut stream = Events::open(&router, "/api/stream").await;
     assert_eq!(stream.next().await.data["pulse"]["at"], START);
 
-    // ten minutes on, lab reaches r3dlust.com again and lavalink runs
+    // ten minutes on, lab reaches r3dlust.com again, lavalink runs and each
+    // norn told that it is well
     seek(&router, 600.0).await;
     let change = stream.next().await;
     assert_eq!(change.event, "change");
@@ -187,7 +188,7 @@ async fn a_seek_reaches_an_open_stream() {
         .iter()
         .map(|service| service["name"].as_str().unwrap())
         .collect();
-    assert_eq!(changed, ["lavalink", "portfolio"]);
+    assert_eq!(changed, ["lavalink", "norn", "norn", "portfolio"]);
     assert!(change.data["nodes"].is_null(), "the nodes are as they were");
 
     let pulse = stream.next().await;

@@ -481,8 +481,7 @@ pub struct Heartbeat {
     pub within_ms: i64,
     pub state: HeartbeatState,
     /// the last moment the service knew itself healthy; unset while the
-    /// gauge is missing. it moves all the time, so no change is sent for it
-    /// alone: it is as of the last event that carried the service
+    /// gauge is missing
     pub healthy_at: Option<Ms>,
 }
 

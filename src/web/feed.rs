@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use futures_util::Stream;
 use tokio::sync::broadcast;
 
-use super::wire::{Change, Service, Snapshot, StreamEvent};
+use super::wire::{Change, Snapshot, StreamEvent};
 
 /// how many events a browser may fall behind before it is sent the whole
 /// fleet again: about eight minutes of them
@@ -126,23 +126,10 @@ fn change(last: &Snapshot, next: &Snapshot) -> Option<Change> {
         services: next
             .services
             .iter()
-            .filter(|service| !last.services.iter().any(|last| same(last, service)))
+            .filter(|service| !last.services.contains(service))
             .cloned()
             .collect(),
         alerts: (last.alerts != next.alerts).then(|| next.alerts.clone()),
     };
     (change != Change::default()).then_some(change)
-}
-
-/// whether two services are one in every way but the moment it was healthy,
-/// which moves all the time
-fn same(last: &Service, next: &Service) -> bool {
-    let still = |service: &Service| {
-        let mut service = service.clone();
-        if let Some(beat) = &mut service.heartbeat {
-            beat.healthy_at = None;
-        }
-        service
-    };
-    still(last) == still(next)
 }
