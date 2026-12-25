@@ -5,6 +5,7 @@
  * in, as a node does, and signs in whoever asks on its own address.
  */
 import { spawn, type ChildProcess } from 'node:child_process';
+import { createServer, type AddressInfo } from 'node:net';
 import { resolve } from 'node:path';
 import { test as base } from '@playwright/test';
 
@@ -13,8 +14,10 @@ export const CLEAR = 1200;
 
 type Phoebe = {
 	base: string;
-	/** moves the clock to `t` seconds into the timeline, held still unless `speed` is given */
-	seek(t: number, speed?: number): Promise<void>;
+	/** what the fleet's clock says at the start of a test, in ms */
+	now: number;
+	/** moves the clock to `t` seconds into the timeline, held still unless `speed` is given; what it says then */
+	seek(t: number, speed?: number): Promise<number>;
 	/** the id of each alert the fixture knows, by its rule */
 	alerts(): Promise<Record<string, string>>;
 };
@@ -22,11 +25,20 @@ type Phoebe = {
 const BINARY = process.env.PHOEBE ?? resolve(import.meta.dirname, '../../../target/release/phoebe');
 const BUILD = resolve(import.meta.dirname, '../../build');
 
+/** a port nobody listens on, so that the phone's tests and the desktop's can run side by side */
+const free = () =>
+	new Promise<number>((ok) => {
+		const s = createServer().listen(0, '127.0.0.1', () => {
+			const { port } = s.address() as AddressInfo;
+			s.close(() => ok(port));
+		});
+	});
+
 export const test = base.extend<{ fleet: Phoebe }, { phoebe: Phoebe; signin: boolean }>({
 	signin: [false, { scope: 'worker', option: true }],
 	phoebe: [
-		async ({ signin }, use, info) => {
-			const port = 7700 + info.workerIndex;
+		async ({ signin }, use) => {
+			const port = await free();
 			const base = `http://127.0.0.1:${port}`;
 			const args = ['web', '--fixture', '--speed', '0', '--listen', `127.0.0.1:${port}`];
 			const server: ChildProcess = spawn(
@@ -43,16 +55,19 @@ export const test = base.extend<{ fleet: Phoebe }, { phoebe: Phoebe; signin: boo
 			}
 			await use({
 				base,
+				now: 0,
 				async seek(t, speed = 0) {
 					const res = await fetch(`${base}/fixture/seek?t=${t}&speed=${speed}`, { method: 'POST' });
 					if (!res.ok) throw new Error(`seek: ${res.status}`);
+					return ((await res.json()) as { now: number }).now;
 				},
 				async alerts() {
 					const all = (await (await fetch(`${base}/api/alerts?range=7d`)).json()) as {
 						id: string;
 						rule: string;
 					}[];
-					return Object.fromEntries(all.map((a) => [a.rule, a.id]));
+					// newest first, so the last of a rule to be told is its newest
+					return Object.fromEntries(all.reverse().map((a) => [a.rule, a.id]));
 				}
 			});
 			server.kill();
@@ -60,8 +75,7 @@ export const test = base.extend<{ fleet: Phoebe }, { phoebe: Phoebe; signin: boo
 		{ scope: 'worker' }
 	],
 	fleet: async ({ phoebe }, use) => {
-		await phoebe.seek(FIRING);
-		await use(phoebe);
+		await use({ ...phoebe, now: await phoebe.seek(FIRING) });
 	},
 	baseURL: async ({ phoebe }, use) => use(phoebe.base)
 });
