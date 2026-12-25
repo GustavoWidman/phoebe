@@ -294,7 +294,10 @@ impl Head<'_> {
         while let Some((level, word, after)) = level_token(rest) {
             // a second word for the level is dropped only as a repeat
             if let Some((named, _)) = &self.named
-                && (*named != level || !rest[word.len()..].starts_with(':'))
+                && (*named != level
+                    || !rest
+                        .strip_prefix(word)
+                        .is_some_and(|rest| rest.starts_with(':')))
             {
                 break;
             }
