@@ -13,6 +13,7 @@ mod registry;
 mod since;
 mod store;
 mod trends;
+mod volume;
 
 use std::path::Path;
 

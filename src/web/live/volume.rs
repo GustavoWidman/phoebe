@@ -103,6 +103,9 @@ impl Live {
         let bucket = |t: i64| usize::try_from((t - from + step / 2).div_euclid(step) - 1).ok();
         for range in filed.into_iter().flatten() {
             let level = counted_level(&range.labels);
+            if !plan.wants(level) {
+                continue;
+            }
             for (t, count) in range.points {
                 let Some(at) = bucket(t).filter(|at| *at < buckets) else {
                     continue;
