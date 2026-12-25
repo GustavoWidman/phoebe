@@ -47,6 +47,8 @@ struct Loki {
     /// the most lines a query may read; the filter of one that names a level
     /// finds nothing but the errors
     readable: usize,
+    /// how long it takes to answer
+    slow: Duration,
     /// takes connections and answers none
     stalled: AtomicBool,
     /// closes every connection
@@ -101,6 +103,7 @@ impl Loki {
             return self.tail(stream, number("start")).await;
         }
         let _ = stream.read(&mut head).await;
+        tokio::time::sleep(self.slow).await;
         let (start, end) = (number("start"), number("end"));
         let mut found = self.lines.lock().unwrap().clone();
         found.retain(|(ns, _)| (start..end).contains(ns));
@@ -173,6 +176,7 @@ fn loki(patience: i64, tails: Vec<Tail>) -> Arc<Loki> {
         tails,
         opened: AtomicUsize::new(0),
         readable: usize::MAX,
+        slow: Duration::ZERO,
         stalled: AtomicBool::new(false),
         down: AtomicBool::new(false),
     })
@@ -185,6 +189,20 @@ async fn page(live: &Live, limit: usize, before: Option<String>) -> LogPage {
         to: None,
         before,
         order: Order::Newest,
+        limit,
+    })
+    .await
+    .unwrap()
+}
+
+/// the first lines from `from`, epoch nanoseconds, on
+async fn ahead(live: &Live, from: i64, limit: usize) -> LogPage {
+    live.logs(&LogPageQuery {
+        lines: LogQuery::default(),
+        from: Some(Ms(from / MS)),
+        to: None,
+        before: None,
+        order: Order::Oldest,
         limit,
     })
     .await
@@ -286,6 +304,22 @@ async fn a_tail_of_errors_does_not_wait_for_the_other_lines_since_the_last() {
 }
 
 #[tokio::test]
+async fn a_tail_catches_up_on_a_time_too_long_for_loki() {
+    let loki = loki(HOUR, Vec::new());
+    let live = loki.live().await;
+    let start = now() * MS;
+    loki.write(start - 5 * HOUR, "seen");
+    let after = page(&live, 1, None).await.lines[0].id.clone();
+    loki.write(start - 2 * HOUR, "missed");
+    let query = LogTailQuery {
+        after: Some(after),
+        ..LogTailQuery::default()
+    };
+    let tail = live.tail(&query).await.unwrap();
+    assert_eq!(first(tail, 1).await, ["missed"]);
+}
+
+#[tokio::test]
 async fn a_line_from_the_future_does_not_hide_those_of_an_outage() {
     let loki = loki(i64::MAX, Vec::new());
     let live = loki.live().await;
@@ -381,6 +415,24 @@ async fn a_time_loki_gives_up_on_is_split() {
     let page = page(&live, 5, None).await;
     assert_eq!(texts(&page.lines), ["far back"]);
 
+    // as is the time after a moment, and that around a line
+    loki.write(start + 1, "written next");
+    loki.write(start + 3 * HOUR, "later");
+    let after = ahead(&live, start, 5).await;
+    assert_eq!(texts(&after.lines), ["later", "written next", "far back"]);
+    assert!(after.searched_to > Ms(now()), "nothing is left");
+    let context = live
+        .logs_around(&LogAroundQuery {
+            id: after.lines[1].id.clone(),
+            machine: "lab".into(),
+            unit: "a.service".into(),
+            n: 5,
+        })
+        .await
+        .unwrap();
+    assert_eq!(texts(&context.newer), ["later"]);
+    assert_eq!(texts(&context.older), ["far back"]);
+
     // one that gives up on everything is a store that does not answer
     let gone = self::loki(0, Vec::new()).live().await;
     let refused = gone
@@ -393,6 +445,51 @@ async fn a_time_loki_gives_up_on_is_split() {
             limit: 5,
         })
         .await;
+    assert!(
+        matches!(refused, Err(Refusal::Unavailable(_))),
+        "{refused:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_search_ahead_that_stops_short_says_how_far_it_got() {
+    let mut loki = loki(i64::MAX, Vec::new());
+    Arc::get_mut(&mut loki).unwrap().slow = Duration::from_millis(400);
+    let live = loki.live().await;
+    let moment = now() * MS - 72 * HOUR;
+    let line = now() * MS - HOUR;
+    loki.write(line, "far ahead");
+
+    let mut from = moment;
+    let found = loop {
+        let page = ahead(&live, from, 5).await;
+        if !page.lines.is_empty() {
+            break page;
+        }
+        let reached = page.searched_to.0 * MS;
+        assert!((from + 1..=line).contains(&reached), "{reached}");
+        from = reached;
+    };
+    assert!(from > moment, "the first page stops short of the line");
+    assert_eq!(texts(&found.lines), ["far ahead"]);
+}
+
+/// with no answer to wait for, time passes at once
+#[tokio::test(start_paused = true)]
+async fn a_page_gives_up_on_a_stalled_loki_once() {
+    let loki = loki(i64::MAX, Vec::new());
+    loki.stalled.store(true, Ordering::SeqCst);
+    let live = loki.live().await;
+    let query = LogPageQuery {
+        lines: LogQuery::default(),
+        from: None,
+        to: None,
+        before: None,
+        order: Order::Newest,
+        limit: 5,
+    };
+    let asked = tokio::time::timeout(Duration::from_secs(11), live.logs(&query)).await;
+    let refused = asked.expect("an answer");
     assert!(
         matches!(refused, Err(Refusal::Unavailable(_))),
         "{refused:?}"

@@ -13,12 +13,12 @@ use futures_util::{Stream, StreamExt};
 use log::{debug, warn};
 use tokio::{sync::mpsc, time::Instant};
 
-use super::{MS, look_ahead};
+use super::{HISTORY, MS, Walk};
 use crate::web::{
     live::{
-        Live,
+        LOCAL, Live,
         logs::{self, Plan},
-        loki::{Entry, Failure, Loki, Tailed},
+        loki::{Direction, Entry, Failure, Loki, Tailed},
         now,
     },
     query::{LineId, LogTailQuery, Refusal},
@@ -67,9 +67,9 @@ struct Tail {
     loki: Loki,
     plan: Plan,
     sent: Sent,
-    /// the moment of the newest line seen, or when it was if the line's is yet
-    /// to come: a machine's clock can run ahead
-    newest: i64,
+    /// what was written up to here was seen, but for what arrives late. never
+    /// past the present, as a machine's clock can run ahead
+    seen: i64,
     events: mpsc::Sender<LogEvent>,
 }
 
@@ -93,7 +93,7 @@ impl Tail {
         let mut lines = Vec::new();
         let now = now() * MS;
         for entry in entries {
-            self.newest = self.newest.max(entry.ns.min(now));
+            self.seen = self.seen.max(entry.ns.min(now));
             if self.sent.first(entry.id())
                 && let Some(line) = entry.log_line()
                 && self.plan.wants(line.level)
@@ -110,15 +110,17 @@ impl Tail {
         Ok(())
     }
 
-    async fn catch_up(&mut self, mut start: i64) -> Result<Result<(), Gone>, Failure> {
-        let end = now() * MS + OVERLAP;
-        let wanted = self.plan.lines();
-        while start < end {
-            let (entries, reached) = look_ahead(&self.loki, &wanted, start, end, BATCH).await?;
+    /// sends what the store holds from a little before the last line seen on
+    async fn catch_up(&mut self) -> Result<Result<(), Gone>, Failure> {
+        let (loki, plan, now) = (self.loki.clone(), self.plan.clone(), now() * MS);
+        let (from, to) = (self.seen - OVERLAP, now + OVERLAP);
+        let mut walk = Walk::new(&loki, &plan, Direction::Forward, from, to);
+        while !walk.done() {
+            let entries = walk.step(BATCH, LOCAL).await?;
             if self.send(entries).await.is_err() {
                 return Ok(Err(Gone));
             }
-            start = reached;
+            self.seen = self.seen.max(walk.reached().min(now));
         }
         Ok(Ok(()))
     }
@@ -156,27 +158,24 @@ impl Tail {
         }
     }
 
-    async fn run(mut self, mut arriving: Option<Arriving>, mut start: Option<i64>) {
+    async fn run(mut self, mut arriving: Option<Arriving>, mut behind: bool) {
         let mut retry = RETRY.0;
         loop {
             if let Some(arriving) = arriving.take() {
-                let caught_up = match start {
-                    Some(start) => self.catch_up(start).await,
-                    None => Ok(Ok(())),
+                let caught_up = match behind {
+                    true => self.catch_up().await,
+                    false => Ok(Ok(())),
                 };
+                behind = true;
                 match caught_up {
                     Ok(Ok(())) => {
                         retry = RETRY.0;
                         if self.follow(arriving).await.is_err() {
                             return;
                         }
-                        start = Some(self.newest - OVERLAP);
                     }
                     Ok(Err(Gone)) => return,
-                    Err(failure) => {
-                        warn!("a tail cannot catch up yet: {failure}");
-                        start = start.map(|start| start.max(self.newest - OVERLAP));
-                    }
+                    Err(failure) => warn!("a tail cannot catch up yet: {failure}"),
                 }
             }
             tokio::select! {
@@ -210,19 +209,18 @@ impl Live {
             plan,
             loki: self.loki.clone(),
             sent: Sent::default(),
-            newest: after.map_or(now, |after| after.ns.min(now)),
+            seen: after.map_or(now, |after| after.ns.clamp(now - HISTORY, now)),
             events,
         };
-        let start = after.map(|after| {
+        if let Some(after) = after {
             tail.sent.first(after);
-            after.ns.clamp(now - super::HISTORY, now) - OVERLAP
-        });
-        let open_from = if start.is_some() { now - OVERLAP } else { now };
+        }
+        let open_from = if after.is_some() { now - OVERLAP } else { now };
         let arriving = tail
             .open(open_from)
             .await
             .map_err(|error| Refusal::Unavailable(format!("{error:#}")))?;
-        tokio::spawn(tail.run(Some(arriving), start));
+        tokio::spawn(tail.run(Some(arriving), after.is_some()));
         Ok(futures_util::stream::unfold(
             arrived,
             |mut arrived| async move { Some((arrived.recv().await?, arrived)) },

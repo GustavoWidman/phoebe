@@ -346,7 +346,7 @@ export type LogPage = {
   lines: Array<LogLine>;
   /** passed back as `before`, the next page's older lines; absent when nothing older is left */
   before?: string;
-  /** how far back this page looked. a search over a long time stops after about 1.5 seconds with what it has, and `before` carries on from there */
+  /** how far this page looked: back, or ahead with `order=oldest`, which is past now once nothing newer is left. a search over a long time stops after about 1.5 seconds with what it has. `before` carries on from there, and going ahead a `from` of this moment */
   searched_to: Ms;
 };
 
