@@ -8,7 +8,7 @@ use super::{
     loki,
     prometheus::Labels,
     promql::{escape_regex, matcher, quote},
-    read::level_named,
+    read::{LEVELS, plain, structured_level},
     registry::{Registry, ServiceEntry},
 };
 use crate::web::{
@@ -24,23 +24,52 @@ const OWN_FILE: &str = "/var/log/phoebe-web.log";
 const WARNED: &str = "warning|err|crit|alert|emerg";
 const FAILED: &str = "err|crit|alert|emerg";
 
-/// what a line that names itself an error holds, and one that names itself
-/// a warning. Loki searches for a choice of plain texts many times faster
-/// than for a real expression, so these let a few other lines through, which
-/// reading them sorts out
-const ERRORS: &str =
-    r#"ERR|FATAL|PANIC|CRIT|ALERT|EMERG|=err|"err|\[err|=fatal|"fatal|rror: |atal: |anic: "#;
-const WARNINGS: &str = r#"WARN|WRN|=warn|"warn|\[warn|<warn|arning: "#;
-/// the ways to begin with a level that hold no word for it: the kernel's
-/// priority, klog's letter, pino's number
-const BEGINNINGS: &str = r#"^(<[0-4]>|[EWF][0-9]{4} |\{"level":[456]0)"#;
+/// a text of every name of an error, whatever its case, and one of every name
+/// of a warning. Loki searches for a choice of plain texts many times faster
+/// than for a real expression, and takes longer with each one more, so these
+/// are few, and [names_itself] looks at the lines they let through
+const ERRORS: &str = "ER|FATAL|PANIC|CRIT|rr|ror|atal|anic|rit|lert|merg";
+const WARNINGS: &str = "WARN|WRN|arn|wrn|Wrn";
+/// pino's numbers for a warning or worse
+const NUMBERS: &str = r#"":40|":50|":60|": 40|": 50|": 60|l=40|l=50|l=60"#;
+/// the kernel's priority and klog's letter
+const SIGNS: &str = r"^\s*(?:[\w.-]+-\d+ +\|\s*)?(?:<[0-4]>|[EWF]\d{4} )";
 
-/// the texts of [ERRORS] and [WARNINGS] that lines do hold, for counting a day
-/// of them: Loki takes longer with each one more
-const COUNTED: &str = r#"ERR|WARN|WRN|CRIT|=err|"err|\[err|=warn|"warn|\[warn|rror: |arning: "#;
-
-/// the word a line names its level with, for counting lines by it
-const WORD: &str = r#"(?P<word>\b(?:ERROR|ERRO|ERR|FATAL|PANIC|CRIT|CRITICAL|ALERT|EMERG|WARN|WARNING|WRN)\b|(?:evel|everity|lvl)"?[=:]"?(?:err|fatal|panic|crit|warn)|[\[<](?:err|fatal|crit|warn)|\b(?:[Ee]rror|[Ff]atal|[Ww]arning): )"#;
+/// an expression for the lines that [read](super::read::read) finds to name a
+/// level of `least` or worse with a word or a number, where they name it: past
+/// the time and what loggers put beside it, or by a key of a JSON or logfmt
+/// line. the name is in the group `word` or `value`.
+///
+/// Loki takes ten times as long for an expression Go compiles to more than 500
+/// instructions. this one is under 460
+fn names_itself(least: Level) -> String {
+    let names = |but: &str| -> String {
+        let names = LEVELS
+            .iter()
+            .filter(|(name, level)| *level <= least && *name != but);
+        names.map(|(name, _)| *name).collect::<Vec<_>>().join("|")
+    };
+    let name = format!("(?i:{})", names(""));
+    let loud = names("").to_uppercase();
+    // `panic: ` begins the message of a go program
+    let titled = format!("(?:(?i:{})|Panic)", names("panic"));
+    // blanks and a terminal's colors
+    let gap = r"(?:\s|\x1b\[[\d;]*m)*";
+    let time = r"(?:[A-Z][a-z][a-z],? )*[\d /T-]*:\d+:[\d.,]+ ?[\d:+UTCGMZ-]*";
+    let container = format!(r"[\w.-]+-\d+ +\|{gap}");
+    let sender = r"\S+ [^\[:]+\[\d+\][^:]*: +";
+    let ids = r"(?:\[[-\da-f]+\] *)*";
+    let head =
+        format!(r"{gap}(?:{container})?(?:\[?{time}(?:[\s|\]]|\x1b\[[\d;]*m)*(?:{sender})?)?{ids}");
+    let word =
+        format!(r"[\[<|]{gap}{name}{gap}[\]>|]|(?:{loud})(?:[\s|\]:\x1b]|$)|{titled}:(?:\s|$)");
+    let pairs = r#"(?:[\w.@-]+=(?:"(?:[^"\\]|\\.)*"|(?:[^"\s]\S*)?)\s+)*"#;
+    let key = r#"(?:(?:log\.?)?level(?:name)?|lvl|severity)"?\s*[:=]"#;
+    let ended = r#"(?:[\s"}\x1b,]|$)"#;
+    format!(
+        r#"(?s)^{head}(?:(?P<word>{word})|(?:\{{.*?"|{pairs}){key}{gap}"?(?P<value>{name}|[456]0){ended})"#
+    )
+}
 
 /// the lines a query wants
 #[derive(Clone, Debug)]
@@ -210,17 +239,18 @@ impl Plan {
     /// one
     pub fn lines(&self) -> Vec<String> {
         let filters = &self.filters;
-        let (labels, words) = match self.level {
-            Some(Level::Error) => (FAILED, ERRORS.to_owned()),
-            Some(Level::Warn) => (WARNED, format!("{ERRORS}|{WARNINGS}")),
+        let (least, labels, texts) = match self.level {
+            Some(Level::Error) => (Level::Error, FAILED, ERRORS.to_owned()),
+            Some(Level::Warn) => (Level::Warn, WARNED, format!("{ERRORS}|{WARNINGS}")),
             Some(Level::Info | Level::Debug) | None => {
                 return self.every_level();
             }
         };
+        let signs = quote(SIGNS);
         let written = format!(
-            "|~ {} or {}",
-            quote(&format!("({words})")),
-            quote(BEGINNINGS)
+            "|~ {} or {signs} |~ {} or {signs}",
+            quote(&format!("{texts}|{NUMBERS}")),
+            quote(&names_itself(least)),
         );
         self.selectors
             .iter()
@@ -258,31 +288,35 @@ impl Plan {
     }
 
     /// how many of the lines filed below a warning name themselves one or
-    /// worse over each `window`, by the labels in `by` and the `word` they do
-    /// it with
+    /// worse over each `window`, by the labels in `by`, the `word` among them,
+    /// and the `value`: whichever of the two they do it with. a line that has
+    /// no word for its level, only a number, a priority or a letter, may be
+    /// left out
     pub fn count_written(&self, by: &str, window: &str) -> Vec<String> {
-        let (words, word) = (quote(&format!("({COUNTED})")), quote(WORD));
+        let texts = quote(&format!("{ERRORS}|{WARNINGS}"));
+        let named = quote(&names_itself(Level::Warn));
         self.selectors
             .iter()
             .map(|on| {
                 let filters = &self.filters;
                 format!(
-                    r#"sum by ({by}) (count_over_time({{{on}, level!~"{WARNED}"}} |~ {words}{filters} | regexp {word} [{window}]))"#
+                    r#"sum by ({by}, value) (count_over_time({{{on}, level!~"{WARNED}"}} |~ {texts}{filters} | regexp {named} [{window}]))"#
                 )
             })
             .collect()
     }
 }
 
-/// the level a count's labels stand for: the `word` its lines name it with,
-/// else the one they are filed at, else the one Loki guessed
+/// the level a count's labels stand for: the one its lines name in a `word`
+/// or a `value`, else the one they are filed at, else the one Loki guessed
 pub fn counted_level(labels: &Labels) -> Level {
-    if let Some(word) = labels.get("word") {
-        let word = word.trim_end_matches(|c: char| !c.is_ascii_alphabetic());
-        let start = word
-            .rfind(|c: char| !c.is_ascii_alphabetic())
-            .map_or(0, |at| at + 1);
-        return level_named(&word[start..]).unwrap_or(Level::Info);
+    // Loki gives the one of them that a line has not as an empty label
+    let named = ["word", "value"].map(|label| labels.get(label));
+    if let Some(named) = named.into_iter().flatten().find(|name| !name.is_empty()) {
+        return plain(named)
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .find_map(structured_level)
+            .unwrap_or(Level::Info);
     }
     labels
         .get("level")
