@@ -6,35 +6,48 @@ import type {
 	Alert,
 	AlertDetail,
 	AlertId,
+	Change,
 	FailedUnit,
 	Hardware,
 	Heartbeat,
 	Hello,
-	Line,
+	Hostname,
+	Latency,
+	Level,
+	LogContext,
 	LogEvent,
 	LogLine,
 	LogPage,
+	LogSource,
+	LogVolume,
 	Machine,
 	MachineState,
+	MachineTrend,
 	Ms,
 	Node,
+	NodeLatency,
 	Probe,
 	ProbeView,
+	Pulse,
 	PushView,
-	Series,
-	SeriesData,
 	Service,
 	ServiceId,
 	ServiceName,
-	Hostname,
+	ServiceTrend,
 	SignedIn,
 	Snapshot,
 	StreamEvent,
-	Subject,
 	TimelineEntry,
+	Trends,
 	UnitStatus,
-	Viewer
-} from './types.ts';
+	Units,
+	Viewer,
+	Vitals,
+	Volume
+} from './model.ts';
+
+/** the version of the shapes this build reads; a server of another serves another build */
+export const SCHEMA = 3;
 
 export class ParseError extends Error {}
 
@@ -53,21 +66,28 @@ const host = str as Parser<Hostname>;
 const service = str as Parser<ServiceName>;
 const alertId = str as Parser<AlertId>;
 
-const nullable =
+/** a field left out where there is nothing to say, as null */
+const absent =
 	<T>(p: Parser<T>): Parser<T | null> =>
 	(v, at) =>
-		v === null ? null : p(v, at);
+		v == null ? null : p(v, at);
 
-/** a field an older server does not send yet, as unset */
-const added =
-	<T>(p: Parser<T | null>): Parser<T | null> =>
+/** a field left out where there is nothing to say */
+const optional =
+	<T>(p: Parser<T>): Parser<T | undefined> =>
 	(v, at) =>
-		v === undefined ? null : p(v, at);
+		v == null ? undefined : p(v, at);
 
 const list =
 	<T>(p: Parser<T>): Parser<T[]> =>
 	(v, at) =>
 		Array.isArray(v) ? v.map((x, i) => p(x, `${at}[${i}]`)) : fail(at, 'a list');
+
+/** a list left out where it is empty */
+const some =
+	<T>(p: Parser<T>): Parser<T[]> =>
+	(v, at) =>
+		v == null ? [] : list(p)(v, at);
 
 const oneOf =
 	<T extends string>(...values: T[]): Parser<T> =>
@@ -83,7 +103,10 @@ function obj<T>(shape: { [K in keyof T]-?: Parser<T[K]> }): Parser<T> {
 	return (v, at) => {
 		const r = record(v, at);
 		const out = {} as T;
-		for (const k in shape) out[k] = shape[k](r[k], `${at}.${k}`);
+		for (const k in shape) {
+			const value = shape[k](r[k], `${at}.${k}`);
+			if (value !== undefined) out[k] = value;
+		}
 		return out;
 	};
 }
@@ -103,12 +126,14 @@ function tagged<T extends { kind: string }>(cases: Cases<T>): Parser<T> {
 
 const none: Parser<Record<never, never>> = (v, at) => (record(v, at), {});
 
-const strings: Parser<{ [key in string]: string }> = (v, at) => {
-	const r = record(v, at);
-	const out: Record<string, string> = {};
-	for (const k in r) out[k] = str(r[k], `${at}.${k}`);
-	return out;
-};
+const byName =
+	<T>(p: Parser<T>): Parser<{ [key in string]: T }> =>
+	(v, at) => {
+		const r = record(v, at);
+		const out: Record<string, T> = {};
+		for (const k in r) out[k] = p(r[k], `${at}.${k}`);
+		return out;
+	};
 
 /** a tuple whose every slot has its own parser */
 const tuple =
@@ -126,22 +151,24 @@ const node = obj<Node>({
 	blackbox: bool
 });
 
+const since = absent(ms);
+
 const machineState = tagged<MachineState>({
 	up: obj({
-		since: ms,
-		booted_at: ms,
-		vitals: obj({ cpu: num, mem: num, disk: num, load1: num }),
-		units: obj({ active: num, failed: list(obj<FailedUnit>({ name: str, since: ms })) })
+		since,
+		booted_at: absent(ms),
+		units: absent(obj<Units>({ active: num, failed: list(obj<FailedUnit>({ name: str, since })) })),
+		volumes: list(obj<Volume>({ mount: str, bytes: num, used: num }))
 	}),
-	down: obj({ since: ms }),
-	resting: obj({ since: ms })
+	down: obj({ since }),
+	resting: obj({ since })
 });
 
 const machine = obj<Machine>({
 	name: host,
 	os: oneOf('nixos', 'darwin'),
 	always_on: bool,
-	hardware: nullable(obj<Hardware>({ arch: str, cores: num, mem_bytes: num, disk_bytes: num })),
+	hardware: absent(obj<Hardware>({ arch: str, cores: num, mem_bytes: num, disk_bytes: num })),
 	state: machineState
 });
 
@@ -149,30 +176,28 @@ const probe = obj<Probe>({
 	kind: oneOf('http', 'tcp', 'smtp', 'imap', 'dns'),
 	target: str,
 	tls: bool,
-	cert_expires_at: nullable(ms),
-	views: list(obj<ProbeView>({ node: host, ok: bool, latency_ms: num, since: ms }))
+	cert_expires_at: absent(ms),
+	views: list(obj<ProbeView>({ node: host, ok: bool, since }))
 });
 
 const svc = obj<Service>({
 	name: service,
 	machine: host,
-	unit: nullable(
+	unit: absent(
 		obj<UnitStatus>({
 			name: str,
 			state: oneOf('active', 'activating', 'inactive', 'failed', 'unknown'),
-			since: nullable(ms)
+			since
 		})
 	),
 	probes: list(probe),
-	heartbeat: added(
-		nullable(
-			obj<Heartbeat>({
-				metric: str,
-				within_ms: num,
-				state: oneOf('fresh', 'late', 'missing', 'unknown'),
-				healthy_at: nullable(ms)
-			})
-		)
+	heartbeat: absent(
+		obj<Heartbeat>({
+			metric: str,
+			within_ms: num,
+			state: oneOf('fresh', 'late', 'missing', 'unknown'),
+			healthy_at: absent(ms)
+		})
 	)
 });
 
@@ -184,60 +209,67 @@ const alert = obj<Alert>({
 	severity: oneOf('page', 'info'),
 	state: tagged<Alert['state']>({ firing: none, resolved: obj({ at: ms }) }),
 	starts_at: ms,
-	machine: nullable(host),
-	service: nullable(serviceId),
+	machine: absent(host),
+	service: absent(serviceId),
 	summary: str,
 	seen_by: list(host),
-	labels: strings
+	labels: byName(str)
 });
 
-const snapshotShape = obj<Snapshot>({
-	schema: num,
+const value = absent(num);
+const values = list(value);
+
+const pulse = obj<Pulse>({
 	at: ms,
+	machines: byName(
+		obj<Vitals>({
+			cpu: value,
+			mem: value,
+			disk: value,
+			swap: value,
+			load1: value,
+			rx: value,
+			tx: value,
+			read: value,
+			write: value,
+			temp: value
+		})
+	),
+	latency: byName(num)
+});
+
+const snapshot = obj<Snapshot>({
+	schema: num,
 	served_by: host,
 	nodes: list(node),
 	machines: list(machine),
 	services: list(svc),
-	alerts: list(alert)
+	alerts: list(alert),
+	pulse
 });
 
 const streamEvent = tagged<StreamEvent>({
-	snapshot: snapshotShape,
+	fleet: snapshot,
+	change: obj<Change>({
+		nodes: absent(list(node)),
+		machines: some(machine),
+		services: some(svc),
+		alerts: absent(list(alert))
+	}),
+	pulse,
 	expired: none
 } as Cases<StreamEvent>);
 
-const value = nullable(num);
-const subject: Parser<Subject> = (v, at) => {
-	const r = record(v, at);
-	return 'machine' in r
-		? { machine: host(r.machine, `${at}.machine`) }
-		: { service: serviceId(r.service, `${at}.service`) };
-};
-
-const seriesData = tagged<SeriesData>({
-	lines: obj({
-		lines: list(obj<Line>({ name: str, points: list(tuple<[Ms, number | null]>(ms, value)) }))
-	}),
-	band: obj({
-		points: list(tuple<[Ms, number | null, number | null, number | null]>(ms, value, value, value))
-	})
-});
-
-const seriesShape = obj<Series>({
-	of: subject,
-	metric: oneOf('cpu', 'mem', 'disk', 'net', 'load', 'latency'),
-	from: ms,
-	to: ms,
-	data: seriesData,
-	failing: list(tuple<[Ms, Ms]>(ms, ms))
-});
-
+const level: Parser<Level> = oneOf('error', 'warn', 'info', 'debug');
 const logLine = obj<LogLine>({
+	id: str,
 	at: ms,
 	machine: host,
 	unit: str,
-	level: oneOf('error', 'warn', 'info', 'debug'),
-	text: str
+	level,
+	text: str,
+	fields: optional(list(tuple<[string, string]>(str, str))),
+	more: optional(bool)
 });
 
 const timelineEntry = tagged<TimelineEntry>({
@@ -264,19 +296,67 @@ export const parseLogEvent = (text: string) =>
 		'tail'
 	);
 
-export const parseSeries: Parser<Series> = seriesShape;
+export const parseSnapshot: Parser<Snapshot> = snapshot;
+export const parseTrends: Parser<Trends> = obj<Trends>({
+	from: ms,
+	step_ms: num,
+	points: num,
+	machines: list(
+		obj<MachineTrend>({
+			name: host,
+			up: values,
+			cpu: values,
+			mem: values,
+			disk: values,
+			swap: values,
+			load: values,
+			temp: values,
+			rx: values,
+			tx: values,
+			read: values,
+			write: values
+		})
+	),
+	services: list(obj<ServiceTrend>({ name: service, machine: host, up: values, latency: values }))
+});
+export const parseLatency: Parser<Latency> = obj<Latency>({
+	from: ms,
+	step_ms: num,
+	points: num,
+	nodes: list(obj<NodeLatency>({ node: host, values, failing: list(tuple<[Ms, Ms]>(ms, ms)) }))
+});
 export const parseLogPage: Parser<LogPage> = obj<LogPage>({
 	lines: list(logLine),
-	before: nullable(str)
+	before: absent(str),
+	searched_to: ms
 });
+export const parseLogContext: Parser<LogContext> = obj<LogContext>({
+	newer: list(logLine),
+	line: logLine,
+	older: list(logLine)
+});
+export const parseLogVolume: Parser<LogVolume> = obj<LogVolume>({
+	from: ms,
+	step_ms: num,
+	error: list(num),
+	warn: list(num),
+	other: list(num)
+});
+export const parseLogSources: Parser<LogSource[]> = list(
+	obj<LogSource>({
+		machine: host,
+		unit: str,
+		service: absent(service),
+		lines: num,
+		errors: num
+	})
+);
 export const parseAlertDetail: Parser<AlertDetail> = obj<AlertDetail>({
 	alert,
-	timeline: list(timelineEntry),
-	series: nullable(seriesShape)
+	timeline: list(timelineEntry)
 });
 export const parseAlerts: Parser<Alert[]> = list(alert);
 export const parseHello: Parser<Hello> = obj<Hello>({ signin: list(str), build: str, schema: num });
-export const parseSnapshot: Parser<Snapshot> = snapshotShape;
 export const parseSignedIn: Parser<SignedIn> = obj<SignedIn>({
 	token: str,
 	viewer: obj<Viewer>({ login: str, device: str, expires_at: ms })
@@ -284,5 +364,5 @@ export const parseSignedIn: Parser<SignedIn> = obj<SignedIn>({
 export const parsePushView: Parser<PushView> = obj<PushView>({
 	key: str,
 	subscribed: list(str),
-	edit: nullable(str)
+	edit: absent(str)
 });
