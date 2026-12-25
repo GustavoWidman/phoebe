@@ -92,6 +92,12 @@ impl Window {
     /// how far ahead of the server a browser's clock may run
     const AHEAD: i64 = 60_000;
 
+    /// whether it ends at the present and moves on with it, one of the few
+    /// every reader shares
+    pub fn moves_on(self) -> bool {
+        matches!(self, Self::Last(_))
+    }
+
     /// the points it holds when `now` is the last moment measured
     pub fn grid(self, now: i64) -> Result<Grid, Refusal> {
         let (from, to) = match self {

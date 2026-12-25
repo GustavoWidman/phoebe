@@ -79,10 +79,12 @@ pub struct Live {
     peers: Vec<(Hostname, Prometheus)>,
     feed: Arc<Feed>,
     known: Mutex<Known>,
-    /// the trends known, by step
-    trends: Tapes<i64, Trends>,
-    /// the lines counted, by which and by step
-    volumes: Tapes<(LogQuery, i64), LogVolume>,
+    /// the trends known, by whether the window moves on and by step: reading
+    /// another time neither holds up the windows that do nor takes the place
+    /// of what is known of them
+    trends: Tapes<(bool, i64), Trends>,
+    /// the lines counted, by which they are and then as the trends are
+    volumes: Tapes<(LogQuery, bool, i64), LogVolume>,
     alerts: Mutex<alerts::Memory>,
     sources: feed::Kept,
 }
@@ -268,7 +270,7 @@ impl Live {
 
     pub async fn trends(&self, window: Window) -> Result<Trends, Refusal> {
         let grid = Self::grid(window)?;
-        let tape = self.trends.of(grid.step);
+        let tape = self.trends.of((window.moves_on(), grid.step));
         let mut tape = tape.lock().await;
         for part in tape.missing(&grid, usize::MAX) {
             let asked = trends::SERIES.map(|series| async move {
