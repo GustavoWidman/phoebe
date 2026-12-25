@@ -209,7 +209,9 @@ export class Feed {
 	}
 
 	#follow(f: Filter, abort: AbortController) {
-		const newest = () => (this.held[0] ?? this.lines[0])?.id ?? null;
+		// not from a line past now, of a machine whose clock runs ahead: nothing missed comes after it
+		const past = (l: LogLine) => l.at <= clock.now;
+		const newest = () => (this.held.find(past) ?? this.lines.find(past))?.id ?? null;
 		this.#close = stream<LogEvent>(() => tailUrl(f, newest()), {
 			parse: parseLogEvent,
 			events: (events) => {
