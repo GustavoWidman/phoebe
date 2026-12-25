@@ -14,6 +14,7 @@ pub mod logs;
 pub mod loki;
 pub mod prometheus;
 pub mod promql;
+pub mod read;
 pub mod registry;
 pub mod since;
 pub mod snapshot;
