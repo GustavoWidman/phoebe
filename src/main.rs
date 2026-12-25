@@ -73,6 +73,22 @@ struct WebArgs {
     #[arg(long, requires = "fixture")]
     signin: bool,
 
+    /// Serve the real fleet, from the stores of the node the registry names,
+    /// on a loopback address to anyone on this machine: no session, sign-in,
+    /// hook, push or tunnel, for working on the web app
+    #[arg(
+        long,
+        value_name = "ADDRESS",
+        value_parser = loopback,
+        conflicts_with_all = [
+            "fixture", "socket", "hook", "origin", "session_key_file", "signin_urls",
+            "signin_port", "signin_cert", "signin_key", "capability", "tunnel_id",
+            "tunnel_credentials_file", "cloudflared", "push_key_file",
+            "push_subscriptions_file", "push_edit",
+        ]
+    )]
+    local: Option<SocketAddr>,
+
     /// How fast the simulated fleet's clock runs; 0 holds it
     #[arg(long, default_value_t = 1.0, requires = "fixture")]
     speed: f64,
@@ -93,7 +109,7 @@ struct WebArgs {
 
     /// The unix socket the app is served on, for cloudflared; only its
     /// owner may open it
-    #[arg(long, value_name = "FILE", required_unless_present = "fixture")]
+    #[arg(long, value_name = "FILE", required_unless_present_any = ["fixture", "local"])]
     socket: Option<PathBuf>,
 
     /// Where Alertmanager posts its notices, POST /hook; a loopback
@@ -108,11 +124,11 @@ struct WebArgs {
 
     /// The app's https origin: the one sign-in lets in, where a
     /// notification leads, and the VAPID subject
-    #[arg(long, value_name = "URL", required_unless_present = "fixture")]
+    #[arg(long, value_name = "URL", required_unless_present_any = ["fixture", "local"])]
     origin: Option<String>,
 
     /// The fleet's session keys, 64 hex digits a line, the first signing
-    #[arg(long, value_name = "FILE", required_unless_present = "fixture")]
+    #[arg(long, value_name = "FILE", required_unless_present_any = ["fixture", "local"])]
     session_key_file: Option<PathBuf>,
 
     /// A node's sign-in address, https://<name>.<tailnet>.ts.net:<port>,
@@ -127,11 +143,11 @@ struct WebArgs {
 
     /// This machine's *.ts.net certificate, with its chain, as PEM, read
     /// again whenever it changes
-    #[arg(long, value_name = "FILE", required_unless_present = "fixture")]
+    #[arg(long, value_name = "FILE", required_unless_present_any = ["fixture", "local"])]
     signin_cert: Option<PathBuf>,
 
     /// The private key of --signin-cert, as PEM
-    #[arg(long, value_name = "FILE", required_unless_present = "fixture")]
+    #[arg(long, value_name = "FILE", required_unless_present_any = ["fixture", "local"])]
     signin_key: Option<PathBuf>,
 
     /// The app capability a tailnet policy grant gives the nodes that may
@@ -176,11 +192,24 @@ struct WebArgs {
     push_edit: Option<String>,
 }
 
+/// a loopback address, for what only this machine may reach
+fn loopback(address: &str) -> Result<SocketAddr, String> {
+    let address: SocketAddr = address.parse().map_err(|error| format!("{error}"))?;
+    match address.ip().is_loopback() {
+        true => Ok(address),
+        false => Err(format!(
+            "{} is not a loopback address, and the fleet is served there with no sign-in",
+            address.ip()
+        )),
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     match Cli::parse().command {
         Command::Web(args) if args.fixture => simulate(*args).await,
+        Command::Web(args) if args.local.is_some() => look(*args).await,
         Command::Web(args) => serve(*args).await,
     }
 }
@@ -201,6 +230,33 @@ async fn simulate(args: WebArgs) -> Result<()> {
     );
     // streams never end on their own, so a signal stops serving rather than
     // waiting for them
+    until(
+        async { served.await.wrap_err("the site stopped") },
+        terminated()?,
+    )
+    .await
+}
+
+/// serves the real fleet on a loopback address, to anyone on this machine,
+/// until SIGTERM or SIGINT
+async fn look(args: WebArgs) -> Result<()> {
+    let address = args
+        .local
+        .ok_or_else(|| eyre!("--local says where to serve"))?;
+    // before the stores are asked, so that a taken port shows at once
+    let listener = bind_tcp(address).await?;
+    let live = Live::new(Registry::load(&args.fleet)?);
+    live.run().await;
+    let router = site::router(
+        Source::Live(live),
+        Settings {
+            web_dir: args.web_dir,
+            access: Access::Loopback,
+            push: None,
+        },
+    );
+    info!("serving the fleet to this machine on http://{address}");
+    let served = axum::serve(listener, router);
     until(
         async { served.await.wrap_err("the site stopped") },
         terminated()?,
@@ -401,5 +457,49 @@ async fn until(
     tokio::select! {
         served = serving => served,
         () = done => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use clap::Parser;
+
+    use super::{Cli, Command};
+
+    fn parse(flags: &str) -> Result<super::WebArgs, String> {
+        let args = ["phoebe", "web"].into_iter().chain(flags.split(' '));
+        let Command::Web(args) = Cli::try_parse_from(args)
+            .map_err(|error| error.to_string())?
+            .command;
+        Ok(*args)
+    }
+
+    #[test]
+    fn the_real_fleet_is_served_to_this_machine_with_no_other_flag() {
+        let args = parse("--local 127.0.0.1:7982").unwrap();
+        assert_eq!(args.local.unwrap().port(), 7982);
+        assert!(parse("--local [::1]:7982 --fleet fleet.json --web-dir web").is_ok());
+    }
+
+    #[test]
+    fn with_no_sign_in_the_real_fleet_stays_on_loopback() {
+        for address in ["0.0.0.0:7982", "100.64.0.1:7982", "[::]:7982"] {
+            let error = parse(&format!("--local {address}")).unwrap_err();
+            assert!(error.contains("is not a loopback address"), "{error}");
+        }
+    }
+
+    #[test]
+    fn what_a_node_serves_with_has_no_place_on_loopback() {
+        for flag in [
+            "--fixture",
+            "--socket origin.sock",
+            "--hook 127.0.0.1:7981",
+            "--origin https://example.com",
+            "--tunnel-id a --tunnel-credentials-file b",
+        ] {
+            let error = parse(&format!("--local 127.0.0.1:7982 {flag}")).unwrap_err();
+            assert!(error.contains("cannot be used with"), "{flag}: {error}");
+        }
     }
 }

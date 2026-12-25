@@ -48,6 +48,10 @@ pub enum Access {
     },
     /// everyone: a simulated fleet has nothing to hide
     Open,
+    /// anyone on this machine, whose site listens on loopback alone. a
+    /// request has to name a loopback host, or a page of another site could
+    /// read the fleet by pointing its own name here
+    Loopback,
 }
 
 /// how the site runs
@@ -229,7 +233,7 @@ async fn guard(request: Request, next: Next) -> Response {
 async fn hello(State(app): State<Shared>) -> Json<Hello> {
     let signin = match &app.access {
         Access::Sessions { signin, .. } => signin.clone(),
-        Access::Open => Vec::new(),
+        Access::Open | Access::Loopback => Vec::new(),
     };
     Json(Hello {
         signin,
@@ -251,6 +255,13 @@ impl FromRequestParts<Shared> for Signed {
     async fn from_request_parts(parts: &mut Parts, app: &Shared) -> Result<Self, Self::Rejection> {
         let sessions = match &app.access {
             Access::Open => return Ok(Self { expires: None }),
+            Access::Loopback => {
+                let host = parts.headers.get(header::HOST);
+                return match host.and_then(|host| host.to_str().ok()) {
+                    Some(host) if is_loopback(host) => Ok(Self { expires: None }),
+                    _ => Err(StatusCode::FORBIDDEN),
+                };
+            }
             Access::Sessions { sessions, .. } => sessions,
         };
         // the browser signed the path it asked for, `/api` included
@@ -266,6 +277,18 @@ impl FromRequestParts<Shared> for Signed {
             expires: Some(claims.exp),
         })
     }
+}
+
+/// whether a `Host` header names this machine as itself, whatever its port
+fn is_loopback(host: &str) -> bool {
+    let name = match host.strip_prefix('[') {
+        Some(rest) => rest.split(']').next().unwrap_or(rest),
+        None => host.split(':').next().unwrap_or(host),
+    };
+    name == "localhost"
+        || name
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|address| address.is_loopback())
 }
 
 /// the whole fleet on connect, then what changes and the numbers of every
