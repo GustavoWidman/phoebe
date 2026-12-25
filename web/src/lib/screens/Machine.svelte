@@ -91,10 +91,14 @@
 					{/snippet}
 					<MachineLane {machine} name={lane} />
 				</Track>
-			{:else}
-				<p class="never">It has not answered in this window, so there is nothing to draw.</p>
 			{/each}
-			<Peek of={{ machine: [machine.name] }} />
+			<!-- what it measures says how far down the log starts -->
+			{#if lanes.length || history.measured}
+				{#if !lanes.length}
+					<p class="never">It has not answered in this window, so there is nothing to draw.</p>
+				{/if}
+				<Peek of={{ machine: [machine.name] }} />
+			{/if}
 		</div>
 		<aside>
 			{#if up?.volumes.length}
@@ -136,10 +140,6 @@
 					{/each}
 				</section>
 			{/if}
-			<section>
-				<h2>What happened</h2>
-				<Happened of={(m) => m.machine === machine.name} most={8} />
-			</section>
 			{#if machine.hardware}
 				<section>
 					<h2>Hardware</h2>
@@ -152,6 +152,10 @@
 					/>
 				</section>
 			{/if}
+			<section>
+				<h2>What happened</h2>
+				<Happened of={(m) => m.machine === machine.name} most={8} />
+			</section>
 		</aside>
 	</div>
 </div>

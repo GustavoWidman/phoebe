@@ -131,12 +131,12 @@ class Time {
 	now = () => this.#go({ at: null, end: null, len: this.length ? this.#len : LENGTHS[HOME] });
 
 	/** to a moment, which the window comes to include */
-	to = (at: Ms) => {
+	to = (at: Ms, smooth = true) => {
 		const { from, to } = this.#aim;
-		if (at >= from && at <= to) return this.#go({ at });
+		if (at >= from && at <= to) return this.#go({ at }, smooth);
 		const long = Object.values(LENGTHS).find((l) => clock.now - at < l * 0.98);
-		if (long) this.#go({ at, len: long, end: null });
-		else this.#go({ at, end: at + this.#len / 2 });
+		if (long) this.#go({ at, len: long, end: null }, smooth);
+		else this.#go({ at, end: at + this.#len / 2 }, smooth);
 	};
 
 	/** follows the pointer: no glide, and the right edge of a live window is now */
@@ -147,10 +147,10 @@ class Time {
 	}
 
 	/** a window of a named length that keeps the moment in it */
-	over(length: Length) {
+	over(length: Length, smooth = true) {
 		const len = LENGTHS[length];
 		const at = this.#at;
-		this.#go({ len, end: at !== null && at < clock.now - len ? at + len / 2 : null });
+		this.#go({ len, end: at !== null && at < clock.now - len ? at + len / 2 : null }, smooth);
 	}
 
 	/** a window over exactly this span; the moment moves to its end if it was outside */

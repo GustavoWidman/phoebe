@@ -23,7 +23,9 @@
 		sameDay(m.from, before?.from ?? clock.minute) ? null : dayName(m.from, clock.minute);
 </script>
 
-{#if list.length}
+{#if !history.told}
+	<!-- nothing yet, rather than a list that fills in as its parts arrive -->
+{:else if list.length}
 	<ul>
 		{#each shown as m, i (m.key)}
 			{@const day = heads(m, shown[i - 1])}

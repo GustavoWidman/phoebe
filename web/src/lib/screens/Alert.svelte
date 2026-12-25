@@ -12,7 +12,7 @@
 	import { clock } from '#lib/data/clock.svelte.ts';
 	import { fleet } from '#lib/data/fleet.svelte.ts';
 	import { history } from '#lib/data/history.svelte.ts';
-	import { alertUrl, alertsUrl, servicePath } from '#lib/data/http.ts';
+	import { alertUrl, servicePath } from '#lib/data/http.ts';
 	import { seen } from '#lib/data/seen.svelte.ts';
 	import { HOUR, MINUTE, dur, hms, say, sameDay, when } from '#lib/derive/format.ts';
 	import { incidents } from '#lib/derive/incidents.ts';
@@ -26,7 +26,7 @@
 	import Facts from '#lib/ui/Facts.svelte';
 	import Glyph from '#lib/ui/Glyph.svelte';
 	import Title from '#lib/ui/Title.svelte';
-	import { parseAlertDetail, parseAlerts } from '#lib/wire/parse.ts';
+	import { parseAlertDetail } from '#lib/wire/parse.ts';
 	import type { Alert } from '#lib/wire/model.ts';
 
 	let { id }: { id: string } = $props();
@@ -41,6 +41,12 @@
 	);
 	const firing = $derived(!!alert && isFiring(alert));
 	const health = $derived(alert ? gravity(alert) : 'warn');
+	// its end is part of its story, and worth asking for at once
+	let fired = false;
+	$effect(() => {
+		if (fired && !firing) detail.again();
+		fired = firing;
+	});
 	const machine = $derived(alert?.machine ? fleet.machineBy.get(alert.machine) : undefined);
 	const service = $derived(
 		alert?.service ? fleet.serviceBy.get(servicePath(alert.service)) : undefined
@@ -60,9 +66,8 @@
 		});
 	});
 	/** the other times it fired */
-	const month = new Ask(() => alertsUrl('30d'), parseAlerts, { every: () => 60_000 });
 	const again = $derived(
-		(month.value ?? []).filter((a) => alert && same(a, alert.id) && a.id !== alert.id)
+		history.alerts.filter((a) => alert && same(a, alert.id) && a.id !== alert.id)
 	);
 	const LISTED = 6;
 	/** the measure the alert is about, or what a machine in trouble shows first */
@@ -73,22 +78,23 @@
 		service ? history.service(service)?.up : machine ? history.machine(machine.name)?.up : null
 	);
 
-	/** the window around the alert, and the moment in it, once */
+	/** the window around the alert, and the moment in it, once; the app may open right there */
 	let shown = false;
 	function show(a: Alert) {
 		shown = true;
+		const smooth = router.nav.how !== 'load';
 		if (isFiring(a)) {
 			const needs = (clock.now - a.starts_at) * 1.1;
 			const enough = Object.entries(LENGTHS).find(([, ms]) => ms >= Math.max(needs, HOUR));
 			time.now();
-			time.over((enough?.[0] ?? '30d') as keyof typeof LENGTHS);
+			time.over((enough?.[0] ?? '30d') as keyof typeof LENGTHS, smooth);
 			return;
 		}
 		const to = endOf(a, clock.now);
 		const lasted = to - a.starts_at;
 		const room = Math.max(20 * MINUTE, lasted * 0.75);
 		time.span(a.starts_at - room, to + room, false);
-		time.to(a.starts_at + Math.min(lasted / 2, 12 * MINUTE));
+		time.to(a.starts_at + Math.min(lasted / 2, 12 * MINUTE), smooth);
 	}
 	let back = () => {};
 	onMount(() => (back = time.keep()));
@@ -130,13 +136,13 @@
 					{#snippet name()}Firing{/snippet}
 					<Bar lead={[[alert.starts_at, until]]} {health} />
 				</Track>
-				{#if checks}
+				{#if checks || ((service || machine) && !history.measured)}
 					<Track short>
 						{#snippet name()}{service
 								? `Checks of ${service.name}`
 								: `${alert.machine} answers`}{/snippet}
 						<Axis>
-							<div class="checks"><Checks grid={history.trends} values={checks} /></div>
+							<div class="checks"><Checks grid={history.trends} values={checks ?? null} /></div>
 						</Axis>
 					</Track>
 				{/if}
