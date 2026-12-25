@@ -22,7 +22,7 @@ use super::Recorded;
 use crate::web::{
     live::{Live, now},
     query::{LogAroundQuery, LogPageQuery, LogQuery, LogTailQuery, Order, Refusal},
-    wire::{LogEvent, LogLine, LogPage, Ms},
+    wire::{Level, LogEvent, LogLine, LogPage, Ms},
 };
 
 const MS: i64 = 1_000_000;
@@ -44,6 +44,9 @@ struct Loki {
     patience: i64,
     tails: Vec<Tail>,
     opened: AtomicUsize,
+    /// the most lines a query may read; the filter of one that names a level
+    /// finds nothing but the errors
+    readable: usize,
     /// takes connections and answers none
     stalled: AtomicBool,
 }
@@ -96,12 +99,16 @@ impl Loki {
         let (start, end) = (number("start"), number("end"));
         let mut found = self.lines.lock().unwrap().clone();
         found.retain(|(ns, _)| (start..end).contains(ns));
+        if query["query"].contains("level") {
+            found.retain(|(_, line)| line.starts_with("ERROR"));
+        }
+        let unreadable = found.len() > self.readable;
         found.sort_by_key(|(ns, _)| *ns);
         if query["direction"] == "backward" {
             found.reverse();
         }
         found.truncate(number("limit") as usize);
-        let (status, body) = match end - start > self.patience {
+        let (status, body) = match end - start > self.patience || unreadable {
             true => (
                 "504 Gateway Timeout",
                 "context deadline exceeded".to_owned(),
@@ -160,6 +167,7 @@ fn loki(patience: i64, tails: Vec<Tail>) -> Arc<Loki> {
         patience,
         tails,
         opened: AtomicUsize::new(0),
+        readable: usize::MAX,
         stalled: AtomicBool::new(false),
     })
 }
@@ -246,6 +254,29 @@ async fn a_tail_sends_a_line_that_arrives_after_later_ones() {
         .await
         .unwrap();
     assert_eq!(first(tail, 1).await, ["slow"]);
+}
+
+#[tokio::test]
+async fn a_tail_of_errors_does_not_wait_for_the_other_lines_since_the_last() {
+    let mut loki = loki(i64::MAX, Vec::new());
+    Arc::get_mut(&mut loki).unwrap().readable = 100;
+    let live = loki.live().await;
+    let start = now() * MS - HOUR;
+    loki.write(start, "ERROR seen");
+    let after = page(&live, 1, None).await.lines[0].id.clone();
+    for n in 1..=1_000 {
+        loki.write(start + n * 1_000 * MS, "all is well");
+    }
+    loki.write(now() * MS - 10_000 * MS, "ERROR missed");
+    let query = LogTailQuery {
+        lines: LogQuery {
+            level: Some(Level::Error),
+            ..LogQuery::default()
+        },
+        after: Some(after),
+    };
+    let tail = live.tail(&query).await.unwrap();
+    assert_eq!(first(tail, 1).await, ["missed"]);
 }
 
 /// with no answer to wait for, time passes at once

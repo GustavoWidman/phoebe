@@ -66,7 +66,6 @@ struct Gone;
 struct Tail {
     loki: Loki,
     plan: Plan,
-    queries: Vec<String>,
     sent: Sent,
     /// the moment of the newest line seen
     newest: i64,
@@ -79,8 +78,10 @@ impl Tail {
     /// a tail of each query, its end told as [Tailed::Behind]
     async fn open(&self, start: i64) -> eyre::Result<Arriving> {
         let mut arriving = Arriving::new();
-        for logql in &self.queries {
-            let tail = self.loki.tail(logql, start).await?;
+        // Loki has room for few tails, so one takes every level and the lines it
+        // does not want are left out in [Self::send]
+        for logql in self.plan.every_level() {
+            let tail = self.loki.tail(&logql, start).await?;
             let ended = futures_util::stream::once(async { Tailed::Behind });
             arriving.push(tail.chain(ended).boxed());
         }
@@ -109,9 +110,9 @@ impl Tail {
 
     async fn catch_up(&mut self, mut start: i64) -> Result<Result<(), Gone>, Failure> {
         let end = now() * MS + OVERLAP;
+        let wanted = self.plan.lines();
         while start < end {
-            let (entries, reached) =
-                look_ahead(&self.loki, &self.queries, start, end, BATCH).await?;
+            let (entries, reached) = look_ahead(&self.loki, &wanted, start, end, BATCH).await?;
             if self.send(entries).await.is_err() {
                 return Ok(Err(Gone));
             }
@@ -204,9 +205,6 @@ impl Live {
         let (events, arrived) = mpsc::channel(4);
         let now = now() * MS;
         let mut tail = Tail {
-            // Loki has room for few tails, so one takes every level and the
-            // lines it does not want are left out here
-            queries: plan.every_level(),
             plan,
             loki: self.loki.clone(),
             sent: Sent::default(),
