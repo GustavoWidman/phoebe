@@ -10,6 +10,7 @@ mod read;
 mod record;
 mod registry;
 mod since;
+mod store;
 mod trends;
 
 use std::{
