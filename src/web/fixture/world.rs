@@ -441,7 +441,7 @@ pub fn trends(grid: &Grid) -> Trends {
                 };
                 MachineTrend {
                     name: Hostname::from(spec.name),
-                    up: share(&|at| one(story::up(spec, at))),
+                    up: share(&|at| one(story::up(spec, at)).filter(|_| story::joined(spec, at))),
                     cpu: of(Metric::Cpu, 0),
                     mem: of(Metric::Mem, 0),
                     disk: of(Metric::Disk, 0),
