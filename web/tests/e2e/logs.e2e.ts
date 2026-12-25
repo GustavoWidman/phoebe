@@ -34,6 +34,22 @@ test('a search the server cannot read says why', async ({ page, fleet: _ }) => {
 	await expect(lines(page)).toHaveCount(0);
 });
 
+test('a search that got no answer says so in place of the lines before it', async ({
+	page,
+	fleet: _
+}) => {
+	await page.goto('/logs');
+	await expect(lines(page).first()).toBeVisible();
+	await page.route(/\/api\/logs\?.*q=/, (r) => r.fulfill({ status: 503, body: '' }));
+	await search(page).fill('unreachable');
+	await expect(page.getByText('the server answered 503')).toBeInViewport();
+	await expect(lines(page)).toHaveCount(0);
+	await page.unroute(/\/api\/logs\?.*q=/);
+	// it is asked again without the reader doing anything
+	await expect(log(page).locator('mark').first()).toHaveText('unreachable', { timeout: 10_000 });
+	await expect(page.getByText('the server answered 503')).toHaveCount(0);
+});
+
 test('a node that stops answering is asked again now and then, not at once', async ({
 	page,
 	fleet: _
