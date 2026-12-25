@@ -25,8 +25,10 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
 		navigator.serviceWorker.register('/service-worker.js').then(
 			(reg) =>
 				document.addEventListener('visibilitychange', () => {
-					// a Home Screen app can stay open for days without a launch that would look
-					if (!document.hidden) reg.update().catch(() => {});
+					// a Home Screen app can stay open for days without a launch that would look for a new
+					// build, or bring in the one that waits
+					if (document.hidden) reg.waiting?.postMessage({ kind: 'take over' });
+					else reg.update().catch(() => {});
 				}),
 			() => {}
 		);

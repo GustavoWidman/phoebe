@@ -5,6 +5,7 @@
  * connection died without a word, as it does when a phone wakes. One the server refuses, or
  * that says its session ended, waits for the app to sign in again.
  */
+import { lookForNewer } from '#lib/newer.ts';
 import { ParseError } from '#lib/wire/parse.ts';
 
 // the session's module reaches for the page's history and storage, which a test of `split` has
@@ -95,6 +96,7 @@ export function stream<T extends { kind: string }>(url: () => string, on: Listen
 				} catch (e) {
 					if (!(e instanceof ParseError)) throw e;
 					console.warn(`phoebe: dropped a message: ${e.message}`);
+					lookForNewer();
 				}
 			}
 			if (events.length) on.events(events);
