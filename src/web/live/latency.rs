@@ -11,7 +11,6 @@ use crate::web::{
     wire::{Latency, Ms, NodeLatency, ServiceId},
 };
 
-/// the series it is made of: how long the probes took, and where they fail
 pub const SERIES: [Named; 2] = [Named::Latency, Named::Failing];
 
 /// the label matchers that narrow every series to one service

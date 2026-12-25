@@ -35,7 +35,6 @@ pub struct Entry {
     line: String,
 }
 
-/// the `k`th line `machine` writes at `at`, epoch ms
 fn entry(
     at: i64,
     k: i64,

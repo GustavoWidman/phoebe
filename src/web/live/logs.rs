@@ -47,7 +47,6 @@ const WORD: &str = r#"(?P<word>\b(?:ERROR|ERRO|ERR|FATAL|PANIC|CRIT|CRITICAL|ALE
 pub struct Plan {
     /// label matchers. a line is in at most one of these
     selectors: Vec<String>,
-    /// what a line has to hold, as LogQL's line filters
     filters: String,
     /// the least severe level wanted
     pub level: Option<Level>,
@@ -180,7 +179,6 @@ fn files_named_after(units: &[&String]) -> Option<String> {
     (!stems.is_empty()).then(|| stems.join("|"))
 }
 
-/// a search as line filters
 fn holding(search: &Search) -> String {
     search
         .0
@@ -285,7 +283,6 @@ pub fn counted_level(labels: &Labels) -> Level {
         .map_or(Level::Info, |name| loki::level(name))
 }
 
-/// the registry service that writes as `unit` on `machine`
 pub fn service_of(registry: &Registry, machine: &Hostname, unit: &str) -> Option<ServiceName> {
     registry
         .services

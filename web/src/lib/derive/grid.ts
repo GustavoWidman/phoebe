@@ -20,7 +20,6 @@ export function nearest(grid: Grid, values: Values, at: Ms): number | null {
 	return [i, i - 1, i + 1].find((i) => (values[i] ?? null) !== null) ?? null;
 }
 
-/** the value there */
 export function at(grid: Grid, values: Values, at: Ms): number | null {
 	const i = nearest(grid, values, at);
 	return i === null ? null : values[i];

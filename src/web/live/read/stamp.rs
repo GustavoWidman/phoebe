@@ -62,7 +62,6 @@ fn days(year: i64, month: i64, day: i64) -> i64 {
     era * 146_097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719_468
 }
 
-/// reads a text byte by byte
 struct Scan<'a> {
     bytes: &'a [u8],
     at: usize,

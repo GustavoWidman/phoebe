@@ -173,7 +173,6 @@ export class Feed {
 		this.#older(this.answers, this.#abort);
 	};
 
-	/** the lines written after the newest on the list */
 	newer = async () => {
 		const abort = this.#abort;
 		if (this.after !== 'more' || !this.answers || !abort) return;
@@ -236,7 +235,6 @@ export class Feed {
 		if (!yes) this.release();
 	}
 
-	/** puts the lines held back on the list */
 	release() {
 		if (!this.held.length) return;
 		this.lines = [...this.held, ...this.lines];

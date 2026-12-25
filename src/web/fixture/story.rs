@@ -306,7 +306,6 @@ impl Metric {
 pub fn metric(machine: &MachineSpec, metric: Metric, at: i64) -> Vec<f64> {
     let levels = levels(machine.name);
     let around = |(level, spread): (f64, f64), n| level + spread * wobble(seed(machine, n), at);
-    // bytes per second, which wander more than anything
     let bytes =
         |level: f64, least: f64, n| (level * (1.0 + 0.6 * wobble(seed(machine, n), at))).max(least);
     let busy = machine.name == "lab" && benchmarking(at);

@@ -12,7 +12,6 @@ const POINTS: i64 = 240;
 /// two charts of one range asked for within a step share every point
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Grid {
-    /// the first point
     pub from: i64,
     pub step: i64,
     pub points: usize,
@@ -61,7 +60,6 @@ impl Grid {
         (0..grid.points).map(move |index| grid.at(index))
     }
 
-    /// which point `at` is, if it is one
     pub fn index(&self, at: i64) -> Option<usize> {
         let steps = (at - self.from).div_euclid(self.step);
         (0..self.points as i64)
@@ -93,7 +91,6 @@ impl Grid {
     }
 }
 
-/// `value` to `digits` decimals
 fn round(value: f64, digits: i32) -> f64 {
     let scale = 10_f64.powi(digits);
     // adding zero turns a -0 into 0
@@ -103,15 +100,11 @@ fn round(value: f64, digits: i32) -> f64 {
 /// how a number is rounded for the wire, by what it counts
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unit {
-    /// 0 to 1, to 4 decimals
     Fraction,
-    /// milliseconds, to 1 decimal
     Millis,
     /// whole bytes, or bytes per second
     Bytes,
-    /// a load average, to 2 decimals
     Load,
-    /// degrees Celsius, to 1 decimal
     Celsius,
 }
 
@@ -126,7 +119,6 @@ impl Unit {
     }
 }
 
-/// the middle of `values`, or the mean of the two in the middle
 pub fn median(mut values: Vec<f64>) -> Option<f64> {
     values.sort_by(f64::total_cmp);
     match values.len() {

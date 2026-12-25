@@ -341,7 +341,6 @@ fn entry_at(entry: &TimelineEntry) -> i64 {
     }
 }
 
-/// how long each node's probes of a service took
 pub fn latency(id: &ServiceId, grid: &Grid) -> Result<Latency, Refusal> {
     let spec = fleet::service(id).ok_or_else(|| Refusal::Missing(format!("no service {id}")))?;
     let nodes = NODES.iter().filter(|_| !spec.probes.is_empty());

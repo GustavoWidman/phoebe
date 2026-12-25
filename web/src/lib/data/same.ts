@@ -17,7 +17,6 @@ export function equal(a: unknown, b: unknown): boolean {
 	);
 }
 
-/** `next`, or `prev` when it says the same */
 export const settle = <T>(prev: T, next: T): T => (equal(prev, next) ? prev : next);
 
 /** `next`, with each item that equals the one of its key in `prev` left as the object it was */

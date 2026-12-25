@@ -170,7 +170,6 @@ impl Named {
             60 => sel(metric, extra),
             _ => format!("avg_over_time({}[{window}s])", sel(metric, extra)),
         };
-        // bytes per second over every device that matches
         let bytes = |metric: &str, devices: &str| {
             format!(
                 "sum by (machine) (rate({}[{window}s]))",

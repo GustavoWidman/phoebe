@@ -15,10 +15,8 @@ pub struct Held<S> {
     unsure: Option<i64>,
 }
 
-/// what prometheus tells of a state
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Told {
-    /// when it was asked
     pub asked: i64,
     /// when the state began, if that is within what it keeps
     pub began: Option<i64>,

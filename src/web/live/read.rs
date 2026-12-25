@@ -24,7 +24,6 @@ pub struct Written<'a> {
     pub filed: Option<Level>,
 }
 
-/// what a line says
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reading {
     pub level: Level,
@@ -186,7 +185,6 @@ fn starts_with_digit(text: &str) -> bool {
     text.starts_with(|c: char| c.is_ascii_digit())
 }
 
-/// what comes before a line's message, as it is read
 struct Head<'a> {
     written: Written<'a>,
     /// whether the line has a time of its own
@@ -547,7 +545,6 @@ fn structured_level(value: &str) -> Option<Level> {
     })
 }
 
-/// `[inside] after`
 fn bracketed(text: &str) -> Option<(&str, &str)> {
     let (inside, after) = text.strip_prefix('[')?.split_once(']')?;
     Some((inside.trim(), after.trim_start()))

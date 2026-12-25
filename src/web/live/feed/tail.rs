@@ -27,7 +27,6 @@ use crate::web::{
 
 /// lines that arrive this close together are sent together
 const GATHER: Duration = Duration::from_millis(250);
-/// at most this many lines in one event
 const BATCH: usize = 1_000;
 /// a machine sends its lines a second or more after they were written, and
 /// not in step with the others, so a line can arrive after a later one. this
@@ -41,7 +40,6 @@ const SILENCE: Duration = Duration::from_secs(60);
 /// between attempts to open a tail again: the first, and the longest
 const RETRY: (Duration, Duration) = (Duration::from_millis(250), Duration::from_secs(10));
 
-/// the ids of the lines sent last
 #[derive(Default)]
 struct Sent {
     ids: HashSet<LineId>,
@@ -49,7 +47,6 @@ struct Sent {
 }
 
 impl Sent {
-    /// whether the line was not sent yet, which it then counts as
     fn first(&mut self, id: LineId) -> bool {
         if !self.ids.insert(id) {
             return false;
@@ -64,7 +61,6 @@ impl Sent {
     }
 }
 
-/// the browser is gone
 struct Gone;
 
 struct Tail {
@@ -91,7 +87,6 @@ impl Tail {
         Ok(arriving)
     }
 
-    /// sends the lines of `entries`, oldest first, that were not sent yet
     async fn send(&mut self, entries: Vec<Entry>) -> Result<(), Gone> {
         let mut lines = Vec::new();
         for entry in entries {
@@ -112,7 +107,6 @@ impl Tail {
         Ok(())
     }
 
-    /// sends what the store holds since `start`
     async fn catch_up(&mut self, mut start: i64) -> Result<Result<(), Gone>, Failure> {
         let end = now() * MS + OVERLAP;
         while start < end {
@@ -126,7 +120,6 @@ impl Tail {
         Ok(Ok(()))
     }
 
-    /// sends what arrives until the tail ends or falls behind
     async fn follow(&mut self, mut arriving: Arriving) -> Result<(), Gone> {
         loop {
             let mut entries = Vec::new();
@@ -134,7 +127,6 @@ impl Tail {
             let mut close = pin!(tokio::time::sleep(SILENCE));
             let ended = loop {
                 tokio::select! {
-                    // a browser that leaves while nothing arrives
                     () = self.events.closed() => return Err(Gone),
                     () = &mut close => break entries.is_empty(),
                     tailed = arriving.next() => match tailed {
@@ -180,7 +172,6 @@ impl Tail {
                     Ok(Err(Gone)) => return,
                     Err(failure) => {
                         warn!("a tail cannot catch up yet: {failure}");
-                        // as far as it got
                         start = start.map(|start| start.max(self.newest - OVERLAP));
                     }
                 }

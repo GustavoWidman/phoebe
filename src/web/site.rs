@@ -286,7 +286,6 @@ impl FromRequestParts<Shared> for Signed {
     }
 }
 
-/// whether a `Host` header names this machine as itself, whatever its port
 fn is_loopback(host: &str) -> bool {
     let name = match host.strip_prefix('[') {
         Some(rest) => rest.split(']').next().unwrap_or(rest),

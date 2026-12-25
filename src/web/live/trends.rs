@@ -9,7 +9,6 @@ use crate::web::{
     wire::{MachineTrend, Ms, ServiceTrend, Trends},
 };
 
-/// the series trends are made of
 pub const SERIES: [Named; 14] = [
     Named::UpShare,
     Named::Cpu,
@@ -31,7 +30,6 @@ pub const SERIES: [Named; 14] = [
 pub type Answers = BTreeMap<Named, Vec<Range>>;
 
 pub fn build(registry: &Registry, answers: &Answers, grid: &Grid) -> Trends {
-    // the series whose labels hold every `(name, value)`
     let values = |series: Named, on: &[(&str, &str)], unit: Unit| {
         let ranges = answers.get(&series).into_iter().flatten();
         let range = ranges.into_iter().find(|range| {

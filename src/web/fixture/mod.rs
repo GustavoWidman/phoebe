@@ -79,7 +79,6 @@ impl Clock {
     }
 }
 
-/// a tail sends at most this many lines at once
 const TAIL_BATCH: usize = 1_000;
 /// a line's id counts nanoseconds
 const NS: i64 = 1_000_000;
@@ -405,7 +404,6 @@ impl Fixture {
     }
 }
 
-/// where a line sorts: by time, then as written
 fn key(id: LineId) -> (i64, u64) {
     (id.ns, id.hash)
 }

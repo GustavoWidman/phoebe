@@ -58,7 +58,6 @@ export function search(f: Filter): string {
 	return q.toString();
 }
 
-/** the page that shows `f` */
 export const logsHref = (f: Partial<Filter>) => {
 	const q = search({ ...ALL, ...f });
 	return q ? `/logs?${q}` : '/logs';

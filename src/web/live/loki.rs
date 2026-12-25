@@ -97,7 +97,6 @@ pub fn level(name: &str) -> Level {
     }
 }
 
-/// why Loki has no answer
 #[derive(Debug)]
 pub enum Failure {
     /// it cannot read the query, a regular expression most likely
@@ -120,7 +119,6 @@ impl fmt::Display for Failure {
 
 impl std::error::Error for Failure {}
 
-/// what a tail sends
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Tailed {
     /// oldest first
@@ -157,7 +155,6 @@ impl Loki {
         }
     }
 
-    /// the body of a query's answer
     pub async fn get(&self, path: &str, params: &[(&str, String)]) -> Result<String, Failure> {
         let _turn = self.asking.acquire().await;
         let failed = |error: reqwest::Error| match error.is_timeout() {
@@ -338,7 +335,6 @@ pub fn streams(body: &str) -> Result<Vec<Entry>> {
     entries(serde_json::from_value(answer.data.result).wrap_err("not streams of lines")?)
 }
 
-/// one message of a tail
 pub fn tailed(message: &str) -> Result<Tailed> {
     #[derive(Deserialize)]
     struct Batch {
