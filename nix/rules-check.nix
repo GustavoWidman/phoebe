@@ -31,6 +31,7 @@ let
         os = "darwin";
         alwaysOn = true;
         address = "10.0.0.3";
+        minDiskFree = 0.03;
       };
       desktop = {
         os = "nixos";
@@ -562,32 +563,44 @@ let
           in
           lib.concatMap
             (machine: [
-              (series "up" (node machine) "1x20")
-              (series "node_filesystem_avail_bytes" (disk machine) "5x20")
-              (series "node_filesystem_size_bytes" (disk machine) "100x20")
-              (series "node_filesystem_readonly" (disk machine) "0x20")
+              (series "up" (node machine) "1x40")
+              (series "node_filesystem_avail_bytes" (disk machine) "5x19 2x20")
+              (series "node_filesystem_size_bytes" (disk machine) "100x40")
+              (series "node_filesystem_readonly" (disk machine) "0x40")
             ])
             [
               "n1"
               "n2"
+              "n3"
             ];
-        alert_rule_test = [
-          {
-            eval_time = "16m";
-            alertname = "DiskAlmostFull";
-            exp_alerts = [
-              {
-                exp_labels =
-                  node "n1"
-                  // filesystem
-                  // {
-                    severity = "page";
-                  };
-                exp_annotations.summary = "/ on n1 is 5% free";
-              }
-            ];
-          }
-        ];
+        # n2 mutes it, and n3 minds only once less than 3% is free
+        alert_rule_test =
+          let
+            full = machine: free: {
+              exp_labels =
+                node machine
+                // filesystem
+                // {
+                  severity = "page";
+                };
+              exp_annotations.summary = "/ on ${machine} is ${free} free";
+            };
+          in
+          [
+            {
+              eval_time = "16m";
+              alertname = "DiskAlmostFull";
+              exp_alerts = [ (full "n1" "5%") ];
+            }
+            {
+              eval_time = "36m";
+              alertname = "DiskAlmostFull";
+              exp_alerts = [
+                (full "n1" "2%")
+                (full "n3" "2%")
+              ];
+            }
+          ];
       }
       {
         # LogsBacklog tells once a buffer for a node is more than half full
