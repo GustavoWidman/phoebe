@@ -16,7 +16,8 @@ const BUILD = resolve(import.meta.dirname, '../build');
 type Limits = { js: number; css: number };
 type Budget = {
 	default: Limits;
-	routes: Record<string, Partial<Limits> & { module: string }>;
+	/** the module a route loads beside the entry, which brings the fleet along */
+	routes: Record<string, Partial<Limits> & { module?: string }>;
 };
 type Chunk = { file: string; isEntry?: boolean; imports?: string[]; css?: string[] };
 
@@ -50,7 +51,7 @@ const size = (file: string) => gzipSync(readFileSync(join(BUILD, file)), { level
 const kib = (n: number) => (n / 1024).toFixed(1).padStart(6);
 let over = 0;
 for (const [route, limits] of Object.entries(budget.routes)) {
-	const files = cold([entry, limits.module]);
+	const files = cold(limits.module ? [entry, limits.module] : [entry]);
 	console.log(`${route}`);
 	for (const kind of ['js', 'css'] as const) {
 		const limit = limits[kind] ?? budget.default[kind];

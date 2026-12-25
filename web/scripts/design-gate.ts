@@ -131,10 +131,10 @@ export function checkDecl(prop: string, value: string, sys: System, locals: Set<
 			errs.push(`${prop}: var(${n}) is neither a token nor a local property`);
 	}
 	if (prop === 'font-size') {
-		if (!sys.sizes.has(v)) errs.push(`font-size ${v} is off the scale`);
+		if (!sys.sizes.has(v) && v !== 'inherit') errs.push(`font-size ${v} is off the scale`);
 	} else if (prop === 'font') {
 		if (v !== 'inherit') {
-			const sz = v.match(/(\d*\.?\d+px)(?:\/[\d.]+)?/);
+			const sz = v.match(/(\d*\.?\d+px)(?:\/[\d.]+(?:px)?)?/);
 			if (!sz) errs.push(`font shorthand without a size: "${v}"`);
 			else {
 				if (!sys.sizes.has(sz[1])) errs.push(`font size ${sz[1]} is off the scale`);
@@ -291,7 +291,11 @@ export function checkMarkup(
 		const value = m[3] ?? m[5] ?? `{${m[4]}}`;
 		const at = `${name}:${line(m.index)}`;
 		const check = (prop: string, v: string) => {
-			if (/\{/.test(v) && !prop.startsWith('--') && !/^(left|top|width|height)$/.test(prop))
+			if (
+				/\{/.test(v) &&
+				!prop.startsWith('--') &&
+				!/^(left|top|width|height|transform)$/.test(prop)
+			)
 				errs.push(`${at}: ${prop} computed at runtime (${v}), unverifiable`);
 			else for (const e of checkDecl(prop, v, sys, locals)) errs.push(`${at}: ${e}`);
 		};

@@ -18,9 +18,16 @@ function stored(): Theme {
 const initial = stored();
 let theme = $state<Theme>(initial);
 
+/** the color of the browser's own bars, one for each of the system's themes */
+const bars = [...document.querySelectorAll<HTMLMetaElement>('meta[name=theme-color]')].map(
+	(meta) => ({ meta, theme: meta.media.includes('dark') ? 'dark' : 'light', color: meta.content })
+);
+
 function apply(t: Theme) {
 	if (t === 'auto') delete document.documentElement.dataset.theme;
 	else document.documentElement.dataset.theme = t;
+	for (const { meta, theme } of bars)
+		meta.content = bars.find((b) => b.theme === (t === 'auto' ? theme : t))!.color;
 }
 apply(initial);
 

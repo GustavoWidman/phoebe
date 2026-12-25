@@ -1,0 +1,287 @@
+/* What every screen shares: the reset, the type, the frame's measures and the few classes used
+   across components. Everything else is styled where it is drawn. */
+*,
+*::before,
+*::after {
+	box-sizing: border-box;
+	margin: 0;
+	padding: 0;
+}
+html {
+	/* the columns every desktop screen lines up on: labels, the shared time axis, the aside */
+	--gutter: 236px;
+	--aside: 288px;
+	--gap: 28px;
+	--pad: 28px;
+}
+@media (min-width: 1700px) {
+	html {
+		--gutter: 280px;
+		--aside: 340px;
+		--gap: 32px;
+		--pad: 40px;
+	}
+}
+@media (max-width: 1240px) {
+	html {
+		--gutter: 204px;
+		--aside: 248px;
+		--gap: 20px;
+		--pad: 20px;
+	}
+}
+html {
+	background: var(--bg);
+	-webkit-text-size-adjust: 100%;
+	-webkit-tap-highlight-color: transparent;
+}
+body {
+	font: 400 14px/1.45 var(--f);
+	color: var(--ink);
+	background: var(--bg);
+	-webkit-font-smoothing: antialiased;
+}
+a,
+button {
+	color: inherit;
+	font: inherit;
+	text-align: inherit;
+	text-decoration: none;
+	background: none;
+	border: 0;
+	cursor: pointer;
+	touch-action: manipulation;
+	-webkit-touch-callout: none;
+}
+button {
+	user-select: none;
+	-webkit-user-select: none;
+}
+button:disabled {
+	cursor: default;
+}
+input {
+	font: inherit;
+	color: inherit;
+	background: none;
+	border: 0;
+	outline: 0;
+	width: 100%;
+	min-width: 0;
+	appearance: none;
+}
+input::placeholder {
+	color: var(--mute);
+	opacity: 1;
+}
+input::-webkit-search-cancel-button {
+	display: none;
+}
+ul,
+ol {
+	list-style: none;
+}
+svg {
+	display: block;
+	flex: none;
+}
+:focus-visible {
+	outline: 2px solid var(--acc);
+	outline-offset: 2px;
+	border-radius: 4px;
+}
+h1 {
+	font-size: 24px;
+	line-height: 1.2;
+	font-weight: 600;
+	letter-spacing: -0.015em;
+	text-wrap: balance;
+}
+h2 {
+	font-size: 14px;
+	line-height: 20px;
+	font-weight: 600;
+}
+
+/* anything a machine wrote: names, numbers, times */
+.m {
+	font-family: var(--m);
+	font-variant-numeric: tabular-nums;
+}
+.ell {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	min-width: 0;
+}
+.mute {
+	color: var(--mute);
+}
+.is-warn {
+	color: var(--warn-ink);
+}
+.is-bad {
+	color: var(--bad);
+}
+
+.btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	height: 30px;
+	padding: 0 12px;
+	border: 1px solid var(--rule2);
+	border-radius: 8px;
+	font-size: 13px;
+	white-space: nowrap;
+	transition: transform 0.12s var(--e);
+}
+.btn:active {
+	transform: scale(0.97);
+}
+.btn.primary {
+	background: var(--acc);
+	border-color: transparent;
+	color: var(--acc-ink);
+	font-weight: 500;
+}
+.icon {
+	display: grid;
+	place-items: center;
+	width: 30px;
+	height: 30px;
+	border-radius: 8px;
+	color: var(--ink2);
+}
+.icon:disabled {
+	color: var(--faint);
+}
+
+/* a heading, and what one can do about the thing under it */
+.bar {
+	display: flex;
+	align-items: center;
+	gap: 16px;
+	min-height: 36px;
+}
+.bar > :nth-child(2) {
+	margin-left: auto;
+}
+.bar > a {
+	color: var(--mute);
+	font-size: 13px;
+}
+
+/* a screen, and its two columns: what lies on the shared axis, and what stands beside it */
+.page {
+	padding: 0 var(--pad) 48px;
+}
+.columns {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) var(--aside);
+	column-gap: var(--gap);
+	align-items: start;
+}
+.columns > * {
+	min-width: 0;
+}
+aside > section + section {
+	margin-top: 24px;
+}
+aside h2 {
+	margin-bottom: 6px;
+}
+.bar > h2 {
+	margin: 0;
+}
+
+@media (hover: hover) and (pointer: fine) {
+	.btn:hover,
+	.icon:not(:disabled):hover {
+		background-color: var(--press);
+	}
+	.btn.primary:hover {
+		background: var(--acc);
+	}
+	.bar > a:hover,
+	.link:hover {
+		color: var(--ink);
+		text-decoration: underline;
+		text-underline-offset: 3px;
+		text-decoration-color: var(--mute);
+	}
+}
+
+@media (max-width: 760px) {
+	html {
+		--pad: 16px;
+		/* the time and the tabs, at the bottom of every screen */
+		--dock: calc(108px + max(env(safe-area-inset-bottom), 8px));
+		/* what the phone keeps of the top of the screen for itself */
+		--top: env(safe-area-inset-top);
+	}
+	/*
+	 * On the Home Screen iOS measures a page that reaches under the status bar without that bar,
+	 * and leaves as much bare at the bottom, unless the page is taller than it measured.
+	 */
+	html {
+		height: calc(100% + env(safe-area-inset-top));
+	}
+	body {
+		font-size: 15px;
+	}
+	.page {
+		padding-bottom: calc(var(--dock) + 72px);
+	}
+	.columns {
+		display: block;
+	}
+	.columns > aside {
+		margin-top: 24px;
+	}
+	/* below 16px, iOS zooms the page into a field that takes focus */
+	input {
+		font-size: 16px;
+	}
+	h1 {
+		font-size: 28px;
+	}
+	h2 {
+		font-size: 17px;
+		line-height: 24px;
+		letter-spacing: -0.01em;
+	}
+	.btn {
+		height: 44px;
+		border-radius: 12px;
+		font-size: 15px;
+	}
+	.icon {
+		width: 44px;
+		height: 44px;
+	}
+	.bar {
+		min-height: 48px;
+	}
+	.bar > a {
+		font-size: 15px;
+	}
+}
+
+/* An app that iOS keeps under the status bar has its first points blurred by the system: the
+   header starts below them. */
+@media (max-width: 760px) and (display-mode: standalone) {
+	html {
+		--top: calc(env(safe-area-inset-top) * 1.55);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	*,
+	*::before,
+	*::after {
+		transition-duration: 0.01ms !important;
+		animation-duration: 0.01ms !important;
+	}
+}
