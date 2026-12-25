@@ -2,18 +2,18 @@
  * An alert's timeline as the screen tells it: each node's pending, firing and resolved, folded
  * into one event per run of the same kind, and every notification sent.
  */
-import type { Hostname, Ms, TimelineEntry } from '#lib/wire/types.ts';
+import type { Hostname, Ms, TimelineEntry } from '#lib/wire/model.ts';
 import { and } from './format.ts';
-import type { Dot } from './status.ts';
+import type { Health } from './status.ts';
 
-export type Event = { at: Ms; dot: Dot; text: string };
+export interface Event {
+	at: Ms;
+	/** the state it brought, null for one that changed nothing */
+	health: Health | null;
+	text: string;
+}
 
-const DOT: Record<TimelineEntry['kind'], Dot> = {
-	pending: 'off',
-	firing: 'bad',
-	resolved: 'ok',
-	notified: 'off'
-};
+const HEALTH = { pending: null, firing: 'bad', resolved: 'ok', notified: null } as const;
 
 /** `oracle-1, then the 3 other nodes`, or `oracle-1, then lab` */
 function spread(nodes: Hostname[], total: number): string {
@@ -38,7 +38,7 @@ export function events(entries: TimelineEntry[], total: number): Event[] {
 					: run.nodes.length === total && total > 1
 						? `Resolved on all ${total} nodes`
 						: `Resolved on ${and(run.nodes)}`;
-		out.push({ at: run.at, dot: DOT[run.kind], text });
+		out.push({ at: run.at, health: HEALTH[run.kind], text });
 		run = null;
 	};
 	for (const e of entries) {
@@ -46,7 +46,7 @@ export function events(entries: TimelineEntry[], total: number): Event[] {
 			close();
 			out.push({
 				at: e.at,
-				dot: DOT.notified,
+				health: HEALTH.notified,
 				text: e.resolved ? `Resolve notice sent by ${e.by}` : `Notification sent by ${e.by}`
 			});
 		} else if (run?.kind === e.kind) run.nodes.push(e.node);
@@ -57,11 +57,4 @@ export function events(entries: TimelineEntry[], total: number): Event[] {
 	}
 	close();
 	return out;
-}
-
-/** when each node first fired it */
-export function firedAt(entries: TimelineEntry[]): Map<Hostname, Ms> {
-	const at = new Map<Hostname, Ms>();
-	for (const e of entries) if (e.kind === 'firing' && !at.has(e.node)) at.set(e.node, e.at);
-	return at;
 }
