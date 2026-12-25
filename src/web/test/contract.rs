@@ -12,7 +12,7 @@ use serde_json::Value;
 use super::typescript::{literals, names, typescript};
 use crate::web::{
     fixture::{Fixture, START},
-    query::{ChartsQuery, LogPageQuery, LogQuery, Range, Window},
+    query::{ChartsQuery, LogAroundQuery, LogPageQuery, LogQuery, LogVolumeQuery, Pick, Range, Window},
     wire::*,
 };
 
@@ -160,11 +160,14 @@ fn other() -> Other {
             }],
         }],
         lines: vec![LogLine {
+            id: "1795632118000000000-9f3c1a5be0274d68".into(),
             at: at(-2_000),
             machine: "lab".into(),
             unit: "coeusd.service".into(),
             level: Level::Debug,
             text: "poll: generation 26.05.20261125 is current".into(),
+            fields: Vec::new(),
+            more: false,
         }],
     }
 }
@@ -194,14 +197,50 @@ fn contract() -> String {
     let logs = fixture
         .logs(&LogPageQuery {
             lines: LogQuery {
-                machine: Some("oracle-1".into()),
-                unit: Some("lavalink.service".into()),
+                machine: Pick::one("oracle-1"),
+                unit: Pick::parse("lavalink.service,heimdall.service"),
                 ..LogQuery::default()
             },
+            from: None,
+            to: None,
             before: None,
             limit: 6,
         })
         .unwrap();
+    let crash = fixture
+        .logs(&LogPageQuery {
+            lines: LogQuery {
+                machine: Pick::one("oracle-1"),
+                unit: Pick::one("lavalink.service"),
+                ..LogQuery::default()
+            },
+            from: None,
+            to: None,
+            before: None,
+            limit: 6,
+        })
+        .unwrap();
+    let context = fixture
+        .logs_around(&LogAroundQuery {
+            id: crash.lines[3].id.clone(),
+            machine: "oracle-1".into(),
+            unit: "lavalink.service".into(),
+            n: 2,
+            raw: false,
+        })
+        .unwrap();
+    let mut volume = fixture
+        .log_volume(&LogVolumeQuery {
+            lines: LogQuery::default(),
+            from: Some(Ms(START - 3_600_000)),
+            to: Some(Ms(START)),
+        })
+        .unwrap();
+    for counts in [&mut volume.error, &mut volume.warn, &mut volume.other] {
+        counts.truncate(6);
+    }
+    let mut sources = fixture.log_sources();
+    sources.truncate(8);
     let tail = vec![
         LogEvent::Lines {
             lines: logs.lines[..2].iter().rev().cloned().collect(),
@@ -234,6 +273,9 @@ fn contract() -> String {
         charts: [Charts; 3],
         logs: LogPage,
         tail: Vec<LogEvent>,
+        log_context: LogContext,
+        log_volume: LogVolume,
+        log_sources: Vec<LogSource>,
         alerts: Vec<Alert>,
         alert: AlertDetail,
         fixture_clock: FixtureClock,
@@ -273,6 +315,9 @@ fn contract() -> String {
         charts,
         logs,
         tail,
+        log_context: context,
+        log_volume: volume,
+        log_sources: sources,
         alerts,
         alert,
         fixture_clock: fixture.seek(None, 0.0),

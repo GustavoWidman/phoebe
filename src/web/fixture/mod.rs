@@ -36,14 +36,18 @@ use self::{
 use super::{
     feed::Feed,
     push::{Push, endpoint_hash},
-    query::{ChartsQuery, LogPageQuery, LogQuery, Refusal},
+    query::{
+        ChartsQuery, LineId, LogAroundQuery, LogPageQuery, LogQuery, LogTailQuery, LogVolumeQuery,
+        Pick, Refusal,
+    },
     session::{Key, Sessions},
     signin::Signin,
     site::{self, Access, Settings},
     source::Source,
     whois::{CAPABILITY, Peer, Whois},
     wire::{
-        Alert, AlertDetail, AlertId, Charts, FixtureClock, LogEvent, LogPage, PushView, Trends,
+        Alert, AlertDetail, AlertId, Charts, FixtureClock, LogContext, LogEvent, LogLine, LogPage,
+        LogSource, LogVolume, Ms, PushView, Trends,
     },
 };
 
@@ -75,8 +79,10 @@ impl Clock {
     }
 }
 
-/// a tail sends at most this many lines at once, the newest
-const TAIL_BATCH: usize = 500;
+/// a tail sends at most this many lines at once
+const TAIL_BATCH: usize = 1_000;
+/// a line's id counts nanoseconds
+const NS: i64 = 1_000_000;
 
 impl Fixture {
     /// the fleet at the start of its timeline, its clock running at `speed`
@@ -261,47 +267,103 @@ impl Fixture {
         let filter = filter(&query.lines)?;
         let limit = query.limit.clamp(1, LogPageQuery::MAX_LIMIT);
         let now = self.now();
-        let upper = match &query.before {
-            Some(before) => cursor(before)?.min((now, u64::MAX)),
-            None => (now, u64::MAX),
+        let floor = query.from.map_or(0, |from| from.0).max(now - HISTORY);
+        let to = query.to.map_or(now, |to| (to.0 - 1).min(now));
+        let mut upper = LineId {
+            ns: (to + 1) * NS,
+            hash: 0,
         };
-        let floor = now - HISTORY;
-
-        // newest first, an hour at a time, one line past the page to know
-        // whether another follows
-        let mut lines = Vec::new();
-        let mut to = upper.0;
-        while to >= floor && lines.len() <= limit {
-            let from = (to - HOUR + 1).max(floor);
-            let window = logs::between(from, to, &filter);
-            lines.extend(window.into_iter().rev().filter(|entry| entry.key() < upper));
-            to = from - 1;
+        if let Some(before) = &query.before {
+            let before = LineId::parse(before)
+                .map_err(|_| Refusal::Invalid(format!("`before` is not a page's: {before}")))?;
+            if key(before) < key(upper) {
+                upper = before;
+            }
         }
+        let mut lines = older(upper, floor, limit + 1, &filter);
         let more = lines.len() > limit;
         lines.truncate(limit);
+        let last = lines.last().filter(|_| more).map(|(id, _)| *id);
         Ok(LogPage {
-            before: more
-                .then(|| {
-                    lines
-                        .last()
-                        .map(|entry| format!("{}-{:016x}", entry.line.at.0, entry.id))
-                })
-                .flatten(),
-            lines: lines.into_iter().map(|entry| entry.line).collect(),
+            before: last.map(|id| id.to_string()),
+            searched_to: Ms(last.map_or(floor, |id| id.ns / NS)),
+            lines: lines.into_iter().map(|(_, line)| line).collect(),
         })
     }
 
-    /// the lines that arrive from now on, each time the clock moves past them
+    pub fn logs_around(&self, query: &LogAroundQuery) -> Result<LogContext, Refusal> {
+        let id = LineId::parse(&query.id)?;
+        let n = query.n.clamp(1, LogAroundQuery::MAX_N);
+        let filter = filter(&LogQuery {
+            machine: Pick::one(&query.machine.0),
+            unit: Pick::one(&query.unit),
+            raw: query.raw,
+            ..LogQuery::default()
+        })?;
+        let (at, now) = (id.ns / NS, self.now());
+        let mut newer = Vec::new();
+        let mut line = None;
+        let mut from = at;
+        while from <= now && newer.len() < n {
+            let to = (from + HOUR - 1).min(now);
+            for (other, found) in logs::between(from, to, &filter) {
+                match key(other).cmp(&key(id)) {
+                    std::cmp::Ordering::Less => {}
+                    std::cmp::Ordering::Equal => line = Some(found),
+                    std::cmp::Ordering::Greater => newer.push(found),
+                }
+            }
+            if line.is_none() {
+                break;
+            }
+            from = to + 1;
+        }
+        let line =
+            line.ok_or_else(|| Refusal::Missing(format!("no line {id} of {}", query.unit)))?;
+        newer.truncate(n);
+        newer.reverse();
+        let older = older(id, now - HISTORY, n, &filter);
+        Ok(LogContext {
+            newer,
+            line,
+            older: older.into_iter().map(|(_, line)| line).collect(),
+        })
+    }
+
+    pub fn log_volume(&self, query: &LogVolumeQuery) -> Result<LogVolume, Refusal> {
+        let filter = filter(&query.lines)?;
+        let (from, step, buckets) = query.buckets()?;
+        Ok(logs::volume(from, step, buckets, self.now(), &filter))
+    }
+
+    pub fn log_sources(&self) -> Vec<LogSource> {
+        logs::sources(self.now())
+    }
+
+    /// the lines that arrive from now on, each time the clock moves past
+    /// them, after those that arrived since `after`
     pub fn tail(
         self: &Arc<Self>,
-        query: &LogQuery,
+        query: &LogTailQuery,
     ) -> Result<impl Stream<Item = LogEvent> + use<>, Refusal> {
-        let filter = filter(query)?;
-        let state = (self.clone(), self.moved.subscribe(), self.now(), filter);
+        let filter = filter(&query.lines)?;
+        let now = self.now();
+        let after = query.after.as_deref().map(LineId::parse).transpose()?;
+        let missed: Vec<LogLine> = after
+            .map(|after| {
+                let from = (after.ns / NS).max(now - HISTORY);
+                let since = logs::between(from, now, &filter).into_iter();
+                since
+                    .filter(|(id, _)| key(*id) > key(after))
+                    .map(|(_, line)| line)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let state = (self.clone(), self.moved.subscribe(), now, filter, missed);
         Ok(futures_util::stream::unfold(
             state,
-            |(fixture, mut moved, mut last, filter)| async move {
-                loop {
+            |(fixture, mut moved, mut last, filter, mut lines)| async move {
+                while lines.is_empty() {
                     tokio::select! {
                         () = tokio::time::sleep(Duration::from_secs(1)) => {}
                         changed = moved.changed() => if changed.is_err() {
@@ -310,66 +372,84 @@ impl Fixture {
                     }
                     let now = fixture.now();
                     // moved back: the tail goes on from the new moment
-                    if now <= last {
-                        last = now;
-                        continue;
+                    if now > last {
+                        let arrived = logs::between(last + 1, now, &filter);
+                        lines = arrived.into_iter().map(|(_, line)| line).collect();
                     }
-                    let mut lines = logs::between(last + 1, now, &filter);
                     last = now;
-                    if lines.is_empty() {
-                        continue;
-                    }
-                    lines.drain(..lines.len().saturating_sub(TAIL_BATCH));
-                    let lines = lines.into_iter().map(|entry| entry.line).collect();
-                    return Some((LogEvent::Lines { lines }, (fixture, moved, last, filter)));
                 }
+                let rest = lines.split_off(lines.len().min(TAIL_BATCH));
+                Some((
+                    LogEvent::Lines { lines },
+                    (fixture, moved, last, filter, rest),
+                ))
             },
         ))
     }
 }
 
-/// a page's `before`: the time and id of the oldest line it held
-fn cursor(before: &str) -> Result<(i64, u64), Refusal> {
-    let invalid = || Refusal::Invalid(format!("`before` is not a page's: {before}"));
-    let (at, id) = before.split_once('-').ok_or_else(invalid)?;
-    Ok((
-        at.parse().map_err(|_| invalid())?,
-        u64::from_str_radix(id, 16).map_err(|_| invalid())?,
-    ))
+/// where a line sorts: by time, then as written
+fn key(id: LineId) -> (i64, u64) {
+    (id.ns, id.hash)
+}
+
+/// the newest lines before `upper`, `most` of them if there are as many from
+/// `floor` on, newest first, looked for an hour at a time
+fn older(upper: LineId, floor: i64, most: usize, filter: &Filter) -> Vec<(LineId, LogLine)> {
+    let mut lines = Vec::new();
+    let mut to = upper.ns / NS;
+    while to >= floor && lines.len() < most {
+        let from = (to - HOUR + 1).max(floor);
+        let window = logs::between(from, to, filter);
+        lines.extend(
+            window
+                .into_iter()
+                .rev()
+                .filter(|(id, _)| key(*id) < key(upper)),
+        );
+        to = from - 1;
+    }
+    lines.truncate(most);
+    lines
 }
 
 /// the lines a query wants, every name it gives checked against the fleet
 fn filter(query: &LogQuery) -> Result<Filter, Refusal> {
-    let machine = query
-        .machine
-        .as_ref()
-        .map(|name| {
-            fleet::machine(&name.0)
-                .map(|machine| machine.name)
-                .ok_or_else(|| Refusal::Missing(format!("no machine {name}")))
-        })
-        .transpose()?;
+    for name in query.machine.names() {
+        if fleet::machine(name).is_none() {
+            return Err(Refusal::Missing(format!("no machine {name}")));
+        }
+    }
     let mut filter = Filter {
-        machine,
+        machine: query.machine.clone(),
         unit: query.unit.clone(),
-        hosts: Vec::new(),
-        q: query.q.as_ref().map(|q| q.to_lowercase()),
+        level: query.level,
+        raw: query.raw,
+        ..Filter::default()
     };
+    filter.search(&query.q).map_err(Refusal::Invalid)?;
     if let Some(id) = &query.service {
         let service =
             fleet::service(id).ok_or_else(|| Refusal::Missing(format!("no service {id}")))?;
-        if let Some(machine) = machine.filter(|machine| *machine != service.machine) {
-            return Err(Refusal::Invalid(format!("{id} does not run on {machine}")));
+        if !query.machine.admits(service.machine) {
+            return Err(Refusal::Invalid(format!(
+                "{id} does not run on the machine asked for"
+            )));
         }
-        match service.unit {
-            Some(_) if query.unit.is_some() => {
+        let own = match service.unit {
+            Some(unit) => Some(unit.to_owned()),
+            None if service.probes.is_empty() => Some(format!("{}.service", service.name)),
+            None => None,
+        };
+        match own {
+            Some(_) if !query.unit.only.is_empty() => {
                 return Err(Refusal::Invalid(
                     "give a unit or a service, not both".into(),
                 ));
             }
             Some(unit) => {
-                filter.machine = Some(service.machine);
-                filter.unit = Some(unit.into());
+                filter.machine = Pick::one(service.machine);
+                filter.unit.only = vec![unit];
             }
             None => filter.hosts = service.probes.iter().map(|probe| probe.host()).collect(),
         }

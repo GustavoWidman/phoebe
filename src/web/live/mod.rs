@@ -9,6 +9,7 @@
 pub mod alertmanager;
 pub mod alerts;
 pub mod charts;
+pub mod feed;
 pub mod hook;
 pub mod logs;
 pub mod loki;
@@ -29,10 +30,7 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-use futures_util::{
-    Stream, StreamExt,
-    future::{join_all, try_join_all},
-};
+use futures_util::future::{join_all, try_join_all};
 use log::{debug, warn};
 use tokio::sync::watch;
 
@@ -48,7 +46,7 @@ use self::{
 use super::{
     feed::Feed,
     grid::{Grid, SCRAPE},
-    query::{ChartsQuery, LogPageQuery, LogQuery, Refusal, Window},
+    query::{ChartsQuery, Refusal, Window},
     wire::*,
 };
 
@@ -76,10 +74,6 @@ const LOCAL: Duration = Duration::from_secs(10);
 /// who sees an alert
 const PEER: Duration = Duration::from_secs(2);
 const DAY: i64 = 24 * 3_600_000;
-/// how far back logs go: Loki's retention
-const LOG_HISTORY: i64 = 30 * DAY;
-/// a tail sends at most this many lines at once, the newest
-const TAIL_BATCH: usize = 500;
 
 pub struct Live {
     registry: Registry,
@@ -103,6 +97,8 @@ pub struct Live {
     /// the alerts whose notices were looked for, so each is only once
     recalled: Mutex<BTreeSet<AlertId>>,
     said: Mutex<Said>,
+    /// every unit that writes logs
+    sources: feed::Kept,
 }
 
 #[derive(Default)]
@@ -180,6 +176,7 @@ impl Live {
             summaries: Mutex::new(HashMap::new()),
             recalled: Mutex::new(BTreeSet::new()),
             said: Mutex::new(Said::default()),
+            sources: feed::Kept::default(),
             registry,
         })
     }
@@ -188,6 +185,7 @@ impl Live {
     /// every tick after
     pub async fn run(self: &Arc<Self>) {
         self.tick().await;
+        tokio::spawn(self.clone().keep_sources());
         let live = self.clone();
         tokio::spawn(async move {
             let mut ticks = tokio::time::interval(TICK);
@@ -590,45 +588,6 @@ impl Live {
                 .filter_map(|(plan, answers)| plan.chart(&self.registry, answers, &grid))
                 .collect(),
         })
-    }
-
-    pub async fn logs(&self, query: &LogPageQuery) -> Result<LogPage, Refusal> {
-        let logql = logs::logql(&self.registry, &query.lines)?;
-        let limit = query.limit.clamp(1, LogPageQuery::MAX_LIMIT);
-        let cursor = query
-            .before
-            .as_deref()
-            .map(logs::Cursor::parse)
-            .transpose()?;
-        let end = cursor.map_or(now() * 1_000_000 + 1, |cursor| cursor.ns + 1);
-        let shown = cursor.map_or(0, |cursor| cursor.shown);
-        let entries = self
-            .loki
-            .range(
-                &logql,
-                end - LOG_HISTORY * 1_000_000,
-                end,
-                limit + shown + 1,
-                Direction::Backward,
-            )
-            .await
-            .map_err(unavailable)?;
-        Ok(logs::page(entries, cursor, limit))
-    }
-
-    pub async fn tail(
-        &self,
-        query: &LogQuery,
-    ) -> Result<impl Stream<Item = LogEvent> + Send + use<>, Refusal> {
-        let logql = logs::logql(&self.registry, query)?;
-        let lines = self
-            .loki
-            .tail(&logql, now() * 1_000_000)
-            .await
-            .map_err(unavailable)?;
-        Ok(lines.map(|entries| LogEvent::Lines {
-            lines: logs::batch(entries, TAIL_BATCH),
-        }))
     }
 }
 

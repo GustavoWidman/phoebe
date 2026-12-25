@@ -678,21 +678,42 @@ pub struct Line {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct LogPage {
-    /// newest first
+    /// newest first; lines of one moment from one unit keep the order they
+    /// were written in
     pub lines: Vec<LogLine>,
-    /// passed back as `before`, the next page's older lines; unset at the end
+    /// passed back as `before`, the next page's older lines; absent when
+    /// nothing older is left
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub before: Option<String>,
+    /// how far back this page looked. a search over a long time stops after
+    /// about 1.5 seconds with what it has, and `before` carries on from there
+    pub searched_to: Ms,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct LogLine {
+    /// unique, and the same line has the same id in every answer
+    pub id: String,
     pub at: Ms,
     pub machine: Hostname,
-    /// the unit that wrote it, or the launchd label or log file on darwin
+    /// the unit that wrote it, or the log file on darwin
     pub unit: String,
     pub level: Level,
+    /// the message alone, without the time and level the program wrote
+    /// before it; the line as it was written where `raw` asks for that
     pub text: String,
+    /// what the program logged beside the message, by name, in its order;
+    /// absent when there is nothing
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(test, ts(optional, as = "Option<Vec<(String, String)>>"))]
+    pub fields: Vec<(String, String)>,
+    /// true when it carries on the line its unit wrote before it: a stack
+    /// trace, a wrapped message; absent otherwise
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(test, ts(optional, as = "Option<bool>"))]
+    pub more: bool,
 }
 
 /// the most severe first
@@ -715,6 +736,43 @@ pub enum LogEvent {
     Lines { lines: Vec<LogLine> },
     /// the session ended; the stream closes after this
     Expired,
+}
+
+/// `GET /api/logs/around`: a line and those its unit wrote around it, each
+/// list newest first
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct LogContext {
+    pub newer: Vec<LogLine>,
+    pub line: LogLine,
+    pub older: Vec<LogLine>,
+}
+
+/// `GET /api/logs/volume`: how many lines each step holds, by level, the
+/// first step beginning at `from`
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct LogVolume {
+    pub from: Ms,
+    pub step_ms: i64,
+    pub error: Vec<u32>,
+    pub warn: Vec<u32>,
+    /// info and debug
+    pub other: Vec<u32>,
+}
+
+/// one of `GET /api/logs/sources`: a unit that wrote within the last 24
+/// hours. they come by machine, then the one with the most lines first
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct LogSource {
+    pub machine: Hostname,
+    /// as a line's `unit`
+    pub unit: String,
+    /// the registry service whose unit it is
+    pub service: Option<ServiceName>,
+    pub lines: u64,
+    pub errors: u64,
 }
 
 /// what `POST /fixture/seek` answers: where the simulated fleet's clock is

@@ -81,6 +81,9 @@ pub fn typescript() -> String {
         (LogLine::docs(), LogLine::decl(&config)),
         (Level::docs(), Level::decl(&config)),
         (LogEvent::docs(), LogEvent::decl(&config)),
+        (LogContext::docs(), LogContext::decl(&config)),
+        (LogVolume::docs(), LogVolume::decl(&config)),
+        (LogSource::docs(), LogSource::decl(&config)),
         (FixtureClock::docs(), FixtureClock::decl(&config)),
     ];
 

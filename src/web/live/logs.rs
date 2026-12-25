@@ -1,94 +1,343 @@
-//! which LogQL a log query is, and pages of what Loki answers. the labels
-//! come from the data plane: `machine`, `unit` and `level` on a line from
-//! the journal, `machine` and `file` on one from a darwin log file
+//! which LogQL a log query is: this is the one place it is written, and
+//! everything a browser gives is quoted or escaped here. the labels come
+//! from the data plane: `machine`, `unit` and `level` on a line from the
+//! journal, `machine` and `file` on one from a darwin log file
 
 use super::{
     alerts::NoticeLine,
-    loki::Entry,
+    loki,
+    prometheus::Labels,
     promql::{escape_regex, matcher, quote},
-    registry::Registry,
+    read::level_named,
+    registry::{Registry, ServiceEntry},
 };
 use crate::web::{
-    query::{LogQuery, Refusal},
-    wire::{AlertId, LogLine, LogPage, Os},
+    query::{LogQuery, Pattern, Pick, Refusal, Search},
+    wire::{AlertId, Hostname, Level, Os, ServiceId, ServiceName},
 };
 
 /// phoebe web's own lines, where each platform's module sends them
 const OWN_UNIT: &str = "phoebe-web.service";
 const OWN_FILE: &str = "/var/log/phoebe-web.log";
 
-/// the LogQL of the lines a query wants, every name it gives checked
-/// against the registry
-pub fn logql(registry: &Registry, query: &LogQuery) -> Result<String, Refusal> {
-    let mut machine = match &query.machine {
-        Some(name) => Some(
-            registry
-                .machine(name)
-                .map(|entry| (name, entry.os))
-                .ok_or_else(|| Refusal::Missing(format!("no machine {name}")))?,
-        ),
-        None => None,
-    };
+/// the journal's levels of a warning or worse, and those worse than one
+const WARNED: &str = "warning|err|crit|alert|emerg";
+const FAILED: &str = "err|crit|alert|emerg";
+
+/// what a line that names itself an error holds, and one that names itself
+/// a warning. Loki searches for a choice of plain texts many times faster
+/// than for a real expression, so these let a few other lines through, which
+/// reading them sorts out
+const ERRORS: &str =
+    r#"ERR|FATAL|PANIC|CRIT|ALERT|EMERG|=err|"err|\[err|=fatal|"fatal|rror: |atal: |anic: "#;
+const WARNINGS: &str = r#"WARN|WRN|=warn|"warn|\[warn|<warn|arning: "#;
+/// the ways to begin with a level that hold no word for it: the kernel's
+/// priority, klog's letter, pino's number
+const BEGINNINGS: &str = r#"^(<[0-4]>|[EWF][0-9]{4} |\{"level":[456]0)"#;
+
+/// the texts of [ERRORS] and [WARNINGS] that lines do hold, for counting a day
+/// of them: Loki takes longer with each one more
+const COUNTED: &str = r#"ERR|WARN|WRN|CRIT|=err|"err|\[err|=warn|"warn|\[warn|rror: |arning: "#;
+
+/// the word a line names its level with, for counting lines by it
+const WORD: &str = r#"(?P<word>\b(?:ERROR|ERRO|ERR|FATAL|PANIC|CRIT|CRITICAL|ALERT|EMERG|WARN|WARNING|WRN)\b|(?:evel|everity|lvl)"?[=:]"?(?:err|fatal|panic|crit|warn)|[\[<](?:err|fatal|crit|warn)|\b(?:[Ee]rror|[Ff]atal|[Ww]arning): )"#;
+
+/// the lines a query wants
+#[derive(Clone, Debug)]
+pub struct Plan {
+    /// label matchers. a line is in at most one of these
+    selectors: Vec<String>,
+    /// what a line has to hold, as LogQL's line filters
+    filters: String,
+    /// the least severe level wanted
+    pub level: Option<Level>,
+    pub raw: bool,
+    /// whether it asks for units by name and for nothing in their lines, so
+    /// that there is little to read however long the time
+    pub narrow: bool,
+}
+
+/// the query checked against the registry
+pub fn plan(registry: &Registry, query: &LogQuery) -> Result<Plan, Refusal> {
+    for name in query.machine.names() {
+        if registry.machine(&Hostname::from(name.as_str())).is_none() {
+            return Err(Refusal::Missing(format!("no machine {name}")));
+        }
+    }
+    let mut machine = query.machine.clone();
     let mut unit = query.unit.clone();
-    let mut hosts: Vec<String> = Vec::new();
+    let mut filters = String::new();
     if let Some(id) = &query.service {
         let service = registry
             .service(id)
             .ok_or_else(|| Refusal::Missing(format!("no service {id}")))?;
-        if let Some((machine, _)) = machine
-            && *machine != id.machine
-        {
-            return Err(Refusal::Invalid(format!("{id} does not run on {machine}")));
+        if !machine.admits(&id.machine.0) {
+            return Err(Refusal::Invalid(format!(
+                "{id} does not run on the machine asked for"
+            )));
         }
-        match &service.unit {
-            Some(_) if query.unit.is_some() => {
+        match own_units(id, service) {
+            Some(_) if !query.unit.only.is_empty() => {
                 return Err(Refusal::Invalid(
                     "give a unit or a service, not both".into(),
                 ));
             }
             Some(own) => {
-                let entry = registry
-                    .machine(&id.machine)
-                    .expect("a registry's services run on its machines");
-                machine = Some((&id.machine, entry.os));
-                unit = Some(own.clone());
+                machine = Pick::one(&id.machine.0);
+                unit.only = own;
             }
             None => {
-                hosts = service
+                let hosts: Vec<String> = service
                     .probes
                     .iter()
                     .map(|probe| escape_regex(probe.host()))
                     .collect();
+                filters += &format!(" |~ {}", quote(&format!("(?i)({})", hosts.join("|"))));
             }
         }
     }
+    let narrow = !unit.only.is_empty() && query.q.0.is_empty();
+    filters += &holding(&query.q);
+    Ok(Plan {
+        selectors: selectors(registry, &machine, &unit),
+        filters,
+        level: query.level,
+        raw: query.raw,
+        narrow,
+    })
+}
 
-    let mut matchers = vec![match machine {
-        Some((name, _)) => matcher("machine", &name.0),
-        None => r#"machine=~".+""#.to_owned(),
+/// the units a service writes as: its own, or for one with neither a unit
+/// nor a probe the ones named after it. none for a service that is only
+/// known by the hosts it answers at
+fn own_units(id: &ServiceId, service: &ServiceEntry) -> Option<Vec<String>> {
+    match &service.unit {
+        Some(unit) => Some(vec![unit.clone()]),
+        None if service.probes.is_empty() => Some(vec![format!("{}.service", id.name)]),
+        None => None,
+    }
+}
+
+/// `label="a"`, or `label=~"a|b"` for several names, `!` before the `=` for
+/// none of them
+fn choice(label: &str, not: bool, names: &[&String]) -> String {
+    match names {
+        [name] => {
+            let sign = if not { "!=" } else { "=" };
+            format!("{label}{sign}{}", quote(name))
+        }
+        names => {
+            let names: Vec<String> = names.iter().map(|name| escape_regex(name)).collect();
+            let sign = if not { "!~" } else { "=~" };
+            format!("{label}{sign}{}", quote(&names.join("|")))
+        }
+    }
+}
+
+fn selectors(registry: &Registry, machine: &Pick, unit: &Pick) -> Vec<String> {
+    let mut on = vec![match machine.only.is_empty() {
+        true => r#"machine=~".+""#.to_owned(),
+        false => choice("machine", false, &machine.only.iter().collect::<Vec<_>>()),
     }];
-    if let Some(unit) = &unit {
-        matchers.push(match machine {
-            // a launchd job writes to a file of its own name, when it writes
-            // to one at all
-            Some((_, Os::Darwin)) => {
-                let stem = unit.rsplit('.').next().unwrap_or(unit);
-                format!(
-                    "file=~{}",
-                    quote(&format!(".*/{}[^/]*", escape_regex(stem)))
-                )
+    if !machine.not.is_empty() {
+        on.push(choice(
+            "machine",
+            true,
+            &machine.not.iter().collect::<Vec<_>>(),
+        ));
+    }
+    let runs = |os: Os| {
+        registry
+            .machines
+            .iter()
+            .any(|(name, entry)| entry.os == os && machine.admits(&name.0))
+    };
+    let (journal, darwin) = (runs(Os::NixOs), runs(Os::Darwin));
+
+    let is_file = |name: &&String| name.starts_with('/');
+    let (files, units): (Vec<&String>, Vec<&String>) = unit.not.iter().partition(is_file);
+    if !units.is_empty() {
+        on.push(choice("unit", true, &units));
+        if darwin && let Some(files) = files_named_after(&units) {
+            on.push(format!("file!~{}", quote(&files)));
+        }
+    }
+    if !files.is_empty() {
+        on.push(choice("file", true, &files));
+    }
+    if unit.only.is_empty() {
+        return vec![on.join(", ")];
+    }
+
+    let on = on.join(", ");
+    let (files, units): (Vec<&String>, Vec<&String>) = unit.only.iter().partition(is_file);
+    let mut selectors = Vec::new();
+    if !units.is_empty() && journal {
+        selectors.push(format!("{on}, {}", choice("unit", false, &units)));
+    }
+    if darwin {
+        let named: Vec<String> = files
+            .iter()
+            .map(|file| escape_regex(file))
+            .chain(files_named_after(&units))
+            .collect();
+        match (files.as_slice(), named.len()) {
+            (_, 0) => {}
+            ([file], 1) => selectors.push(format!("{on}, {}", matcher("file", file))),
+            _ => selectors.push(format!("{on}, file=~{}", quote(&named.join("|")))),
+        }
+    }
+    if selectors.is_empty() {
+        // a file on a machine that keeps a journal, which holds nothing
+        selectors.push(format!(
+            "{on}, {}",
+            choice("unit", false, &unit.only.iter().collect::<Vec<_>>())
+        ));
+    }
+    selectors
+}
+
+/// the files launchd jobs write to, as an expression: a job writes to one of
+/// its own name, when it writes to one at all. systemd's units have none. Loki
+/// is ten times slower at an expression that ends in `[^/]*`
+fn files_named_after(units: &[&String]) -> Option<String> {
+    let stems: Vec<String> = units
+        .iter()
+        .filter(|unit| {
+            ![".service", ".scope", ".socket", ".timer", ".mount"]
+                .iter()
+                .any(|kind| unit.ends_with(kind))
+        })
+        .map(|unit| {
+            let name = unit.rsplit('.').next().unwrap_or(unit);
+            format!(".*/{}.*", escape_regex(name))
+        })
+        .collect();
+    (!stems.is_empty()).then(|| stems.join("|"))
+}
+
+/// a search as line filters
+fn holding(search: &Search) -> String {
+    search
+        .0
+        .iter()
+        .map(|term| {
+            let sign = if term.wanted { "|~" } else { "!~" };
+            let pattern = match &term.pattern {
+                Pattern::Text(text) => escape_regex(text),
+                Pattern::Regex(pattern) => pattern.clone(),
+            };
+            format!(" {sign} {}", quote(&format!("(?i){pattern}")))
+        })
+        .collect()
+}
+
+impl Plan {
+    /// the queries that between them hold every line the plan wants, each at
+    /// most once, and lines it does not that [Plan::wants] leaves out.
+    ///
+    /// most programs write to the journal at info whatever a line says, so a
+    /// warning is one by its label, or a line filed lower that names itself
+    /// one
+    pub fn lines(&self) -> Vec<String> {
+        let filters = &self.filters;
+        let (labels, words) = match self.level {
+            Some(Level::Error) => (FAILED, ERRORS.to_owned()),
+            Some(Level::Warn) => (WARNED, format!("{ERRORS}|{WARNINGS}")),
+            Some(Level::Info | Level::Debug) | None => {
+                return self.every_level();
             }
-            _ => matcher("unit", unit),
-        });
+        };
+        let written = format!(
+            "|~ {} or {}",
+            quote(&format!("({words})")),
+            quote(BEGINNINGS)
+        );
+        self.selectors
+            .iter()
+            .flat_map(|on| {
+                [
+                    format!(r#"{{{on}, level=~"{labels}"}}{filters}"#),
+                    format!(r#"{{{on}, level!~"{WARNED}"}} {written}{filters}"#),
+                ]
+            })
+            .collect()
     }
-    let mut logql = format!("{{{}}}", matchers.join(", "));
-    if !hosts.is_empty() {
-        logql += &format!(" |~ {}", quote(&format!("(?i)({})", hosts.join("|"))));
+
+    /// the same lines, those of every level with them
+    pub fn every_level(&self) -> Vec<String> {
+        self.selectors
+            .iter()
+            .map(|on| format!("{{{on}}}{}", self.filters))
+            .collect()
     }
-    if let Some(q) = query.q.as_deref().filter(|q| !q.is_empty()) {
-        logql += &format!(" |~ {}", quote(&format!("(?i){}", escape_regex(q))));
+
+    pub fn wants(&self, level: Level) -> bool {
+        self.level.is_none_or(|least| level <= least)
     }
-    Ok(logql)
+
+    /// how many lines there are over each `window`, by the labels in `by`
+    /// and the level the journal files them at
+    pub fn count_filed(&self, by: &str, window: &str) -> Vec<String> {
+        self.selectors
+            .iter()
+            .map(|on| {
+                let filters = &self.filters;
+                format!("sum by ({by}) (count_over_time({{{on}}}{filters} [{window}]))")
+            })
+            .collect()
+    }
+
+    /// how many of the lines filed below a warning name themselves one or
+    /// worse over each `window`, by the labels in `by` and the `word` they do
+    /// it with
+    pub fn count_written(&self, by: &str, window: &str) -> Vec<String> {
+        let (words, word) = (quote(&format!("({COUNTED})")), quote(WORD));
+        self.selectors
+            .iter()
+            .map(|on| {
+                let filters = &self.filters;
+                format!(
+                    r#"sum by ({by}) (count_over_time({{{on}, level!~"{WARNED}"}} |~ {words}{filters} | regexp {word} [{window}]))"#
+                )
+            })
+            .collect()
+    }
+}
+
+/// the level a count's labels stand for: the `word` its lines name it with,
+/// else the one they are filed at, else the one Loki guessed
+pub fn counted_level(labels: &Labels) -> Level {
+    if let Some(word) = labels.get("word") {
+        let word = word.trim_end_matches(|c: char| !c.is_ascii_alphabetic());
+        let start = word
+            .rfind(|c: char| !c.is_ascii_alphabetic())
+            .map_or(0, |at| at + 1);
+        return level_named(&word[start..]).unwrap_or(Level::Info);
+    }
+    labels
+        .get("level")
+        .or_else(|| labels.get("detected_level"))
+        .map_or(Level::Info, |name| loki::level(name))
+}
+
+/// the registry service that writes as `unit` on `machine`
+pub fn service_of(registry: &Registry, machine: &Hostname, unit: &str) -> Option<ServiceName> {
+    registry
+        .services
+        .iter()
+        .filter(|(id, _)| id.machine == *machine)
+        .find(|(id, service)| {
+            own_units(id, service).is_some_and(|own| {
+                own.iter().any(|own| {
+                    own == unit
+                        || unit.rsplit_once('/').is_some_and(|(_, file)| {
+                            file.starts_with(own.rsplit('.').next().unwrap_or(own))
+                        })
+                })
+            })
+        })
+        .map(|(id, _)| id.name.clone())
 }
 
 /// the LogQL of phoebe's own notice lines on every node, one per platform
@@ -114,82 +363,5 @@ pub fn notices(registry: &Registry, alert: Option<&AlertId>) -> Vec<String> {
             };
             format!("{{{selector}}} |= {}", quote(&filter))
         })
-        .collect()
-}
-
-/// where a page ends: the time of its oldest line, and how many lines at
-/// exactly that time it and the pages before it held
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Cursor {
-    pub ns: i64,
-    pub shown: usize,
-}
-
-impl Cursor {
-    pub fn parse(before: &str) -> Result<Self, Refusal> {
-        let invalid = || Refusal::Invalid(format!("`before` is not a page's: {before}"));
-        let (ns, shown) = before.split_once('.').ok_or_else(invalid)?;
-        Ok(Self {
-            ns: ns.parse().map_err(|_| invalid())?,
-            shown: shown.parse().map_err(|_| invalid())?,
-        })
-    }
-
-    fn text(self) -> String {
-        format!("{}.{}", self.ns, self.shown)
-    }
-}
-
-/// newest first, ties in a fixed order so a page boundary falls the same
-/// way every time
-fn newest_first(entries: &mut [Entry]) {
-    entries.sort_by(|a, b| {
-        b.ns.cmp(&a.ns)
-            .then_with(|| a.labels.cmp(&b.labels))
-            .then_with(|| a.line.cmp(&b.line))
-    });
-}
-
-/// a page of `limit` lines from what Loki answered for the page before
-/// `cursor`, asked with room for the lines already shown and one more
-pub fn page(mut entries: Vec<Entry>, cursor: Option<Cursor>, limit: usize) -> LogPage {
-    newest_first(&mut entries);
-    let skip = cursor.map_or(0, |cursor| {
-        entries
-            .iter()
-            .take_while(|entry| entry.ns == cursor.ns)
-            .count()
-            .min(cursor.shown)
-    });
-    let rest = &entries[skip..];
-    let lines: Vec<&Entry> = rest.iter().take(limit).collect();
-    let before = (rest.len() > limit)
-        .then(|| lines.last())
-        .flatten()
-        .map(|oldest| {
-            let at_oldest = lines.iter().filter(|entry| entry.ns == oldest.ns).count();
-            let carried = match cursor {
-                Some(cursor) if cursor.ns == oldest.ns => cursor.shown,
-                _ => 0,
-            };
-            Cursor {
-                ns: oldest.ns,
-                shown: carried + at_oldest,
-            }
-            .text()
-        });
-    LogPage {
-        lines: lines.into_iter().map(Entry::log_line).collect(),
-        before,
-    }
-}
-
-/// a tail's batch, oldest first, at most `most` of the newest
-pub fn batch(entries: Vec<Entry>, most: usize) -> Vec<LogLine> {
-    let skip = entries.len().saturating_sub(most);
-    entries
-        .into_iter()
-        .skip(skip)
-        .map(|entry| entry.log_line())
         .collect()
 }
