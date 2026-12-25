@@ -31,7 +31,8 @@ impl Live {
     pub async fn log_volume(&self, query: &LogVolumeQuery) -> Result<LogVolume, Refusal> {
         let plan = logs::plan(&self.registry, &query.lines)?;
         let grid = query.buckets(now())?;
-        let tape = self.volumes.of((query.lines.clone(), grid.step));
+        let which = (query.lines.clone(), query.window.moves_on(), grid.step);
+        let tape = self.volumes.of(which);
         let mut tape = tape.lock().await;
         tape.forget(now() - LATE - grid.step);
         for part in tape.missing(&grid, (AT_ONCE / grid.step).max(1) as usize) {

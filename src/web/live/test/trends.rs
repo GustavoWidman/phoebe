@@ -1,15 +1,24 @@
 //! trends from made-up answers
 
+use std::time::Duration;
+
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpListener,
+};
+
 use super::Recorded;
 use crate::web::{
     grid::Grid,
     live::{
+        Live, now,
         prometheus::Range,
         promql::Named,
         tape::Tape,
         trends::{self, Answers},
     },
-    wire::{Hostname, ServiceName, Trends},
+    query::{self, Window},
+    wire::{Hostname, Ms, ServiceName, Trends},
 };
 
 const STEP: i64 = 60_000;
@@ -144,4 +153,55 @@ fn a_long_stretch_is_told_in_parts_that_each_join_on() {
         tape.learn(build(part));
     }
     assert_eq!(tape.on(&grid(85, 131)), build(&grid(85, 131)));
+}
+
+/// a node whose prometheus answers for the last day, and never for the time
+/// before it
+async fn slow_to_recall() -> std::sync::Arc<Live> {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut registry = Recorded::load().registry;
+    registry.ports.prometheus = listener.local_addr().unwrap().port();
+    let me = registry.machine.clone();
+    registry.machines.get_mut(&me).unwrap().address = "127.0.0.1".into();
+    let recalled = (now() - Recorded::DAY) / 1_000;
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let mut head = [0; 16_384];
+                loop {
+                    let len = stream.read(&mut head).await.unwrap_or(0);
+                    let request = String::from_utf8_lossy(&head[..len]);
+                    let Some((_, start)) = request.split_once("start=") else {
+                        return;
+                    };
+                    let start = start.split(['.', '&']).next().unwrap();
+                    if start.parse::<i64>().unwrap() < recalled {
+                        std::future::pending::<()>().await;
+                    }
+                    let body = r#"{"status":"success","data":{"resultType":"matrix","result":[]}}"#;
+                    let head = format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\n\r\n", body.len());
+                    let _ = stream.write_all((head + body).as_bytes()).await;
+                }
+            });
+        }
+    });
+    Live::new(registry)
+}
+
+#[tokio::test]
+async fn the_last_hour_does_not_wait_for_a_reader_of_another() {
+    let live = slow_to_recall().await;
+    let hour = Window::Last(query::Range::Hour);
+    live.trends(hour).await.unwrap();
+
+    let at = |hours: i64| Ms(now() - hours * 3_600_000);
+    let another = Window::Between(at(50), at(49));
+    let reader = tokio::spawn({
+        let live = live.clone();
+        async move { live.trends(another).await.map(|_| ()) }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let answer = tokio::time::timeout(Duration::from_secs(2), live.trends(hour)).await;
+    assert!(answer.is_ok(), "the last hour waited");
+    assert!(!reader.is_finished());
 }
