@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use super::{
     alertmanager::ClusterAlert,
     prometheus::{Labels, Range},
+    snapshot::KEEP,
 };
 use crate::web::wire::{
     Alert, AlertId, AlertState, Fingerprint, Hostname, Ms, ServiceId, Severity, TimelineEntry,
@@ -44,8 +45,6 @@ const AGAIN: i64 = 5 * 60_000;
 /// how far back firings are remembered, a day past the longest range asked
 /// about
 pub const REMEMBERED: i64 = 31 * 24 * 3_600_000;
-/// how long what a store last said stands in for an answer that did not come
-const KEEP: i64 = 60_000;
 /// how much of what a node already told it is asked again, for samples that
 /// arrive late and clocks that differ
 const OVERLAP: i64 = 60_000;
@@ -71,7 +70,6 @@ impl Fired {
     }
 }
 
-/// what one node's Prometheus fired
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Past {
     alerts: BTreeMap<Fingerprint, Fired>,
@@ -103,7 +101,6 @@ impl Past {
         self.upto = self.upto.max(now);
     }
 
-    /// when `alert` last fired, if it did not stop since
     fn firing(&self, alert: &Fingerprint) -> bool {
         let last = self.alerts.get(alert).and_then(|fired| fired.spans.last());
         last.is_some_and(|(_, last)| self.upto - last <= STOPPED)
@@ -139,7 +136,6 @@ impl Memory {
             .learn(now, history);
     }
 
-    /// takes in what the cluster fires at `now`
     pub fn learn_cluster(&mut self, now: i64, firing: Vec<ClusterAlert>) {
         for alert in &firing {
             if let Some(summary) = alert.annotations.get("summary") {
@@ -150,7 +146,6 @@ impl Memory {
         self.cluster = Some((now, firing));
     }
 
-    /// takes in what `alert` said at `at`
     pub fn learn_summary(&mut self, alert: &Fingerprint, at: i64, summary: String) {
         let said = self.summaries.entry(alert.clone()).or_default();
         said.insert(at, summary);
@@ -239,7 +234,6 @@ impl Memory {
         firing
     }
 
-    /// every time `alert` fired on any node
     fn fired(&self, alert: &Fingerprint) -> Fired {
         let mut all = Fired::default();
         for fired in self
@@ -255,7 +249,6 @@ impl Memory {
         all
     }
 
-    /// the nodes that fire `alert`, of those that answered lately
     fn firing_on(&self, alert: &Fingerprint) -> Vec<Hostname> {
         let latest = self.nodes.values().map(|past| past.upto).max();
         self.nodes
@@ -266,7 +259,6 @@ impl Memory {
             .collect()
     }
 
-    /// the nodes that fired `alert` within `span`
     fn fired_on(&self, alert: &Fingerprint, span: (i64, i64)) -> Vec<Hostname> {
         let within = |fired: &Fired| {
             let mut spans = fired.spans.iter();
