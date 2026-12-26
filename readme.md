@@ -648,6 +648,15 @@ leave the app unable to read anything, so the new build takes over at once and
 reloads the page. `phoebe web` sends the `.br` or `.gz` the build writes beside
 every text file to a browser that takes it.
 
+several nodes answer for one site, and a release reaches them one by one. for
+those minutes a browser can get the app's page from one node and ask another,
+which has a different build, for its scripts. the build names those files by
+their content and keeps them under `/assets`, and a node without the file
+answers 404, marked so that nothing between it and the browser keeps the answer.
+the service worker keeps a build only when all of it came from nodes that have
+it, and otherwise stays with the one it has and tries again later. a build that
+was kept incomplete anyway is replaced by the next one at once.
+
 ### the design system
 
 `web/design/system.md` is the design system: the colors of both themes, two
@@ -696,9 +705,10 @@ screen comes up twice, empties, or if anything on it moves. a fixture with
 `--signin` drives signing in, coming back to the alert a notification opened, a
 session the server refuses or a stream says expired, a device the tailnet policy
 keeps out, and every notification state of the device screen against a stubbed
-`PushManager`. in chromium the app opens offline, an app the server no longer
-speaks to becomes the new one, and a push reaches the real service worker, shows
-as the hook sent it, and a tap opens the alert in the open window.
+`PushManager`. an app the server no longer speaks to becomes the new one, and a
+release that has reached only some of the nodes waits until it has reached them
+all. in chromium the app opens offline, and a push reaches the real service
+worker, shows as the hook sent it, and a tap opens the alert in the open window.
 
 `web/perf-budget.json` caps what a cold start on each route loads before its
 screen draws, gzipped: the entry, which brings the fleet along, the screen's own
