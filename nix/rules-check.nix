@@ -665,6 +665,17 @@ let
         no_outputs_from = [ "quiet" ];
       }
       {
+        name = "a query loki ends early stays out of loki";
+        inputs = [
+          (logs {
+            _SYSTEMD_UNIT = "loki.service";
+            PRIORITY = "3";
+            message = ''level=error caller=scheduler_processor.go:185 component=querier org_id=fake msg="error notifying scheduler about finished query" err=EOF addr=127.0.0.1:9095'';
+          })
+        ];
+        no_outputs_from = [ "quiet" ];
+      }
+      {
         name = "every other line reaches loki, loki's own included";
         inputs = [
           (logs {

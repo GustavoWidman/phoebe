@@ -515,16 +515,21 @@ let
       );
     };
     # loki logs an error for every query a client gives up on, a browser
-    # closing a log tail among them. shipped back into loki, those lines
-    # would swamp the very tail being read
+    # closing a log tail among them, and for every query it ends itself once
+    # it has the lines asked for. shipped back into loki, those lines would
+    # swamp the very tail being read
     transforms.quiet = {
       type = "filter";
       inputs = [ "labelled" ];
       condition =
-        if journald then
-          ''!(.unit == "loki.service" && contains(string(.message) ?? "", "context canceled"))''
-        else
-          ''!(.file == "/var/log/phoebe-loki.log" && contains(string(.message) ?? "", "context canceled"))'';
+        let
+          own = if journald then ''.unit == "loki.service"'' else ''.file == "/var/log/phoebe-loki.log"'';
+          ended = concatStringsSep ", " [
+            "r'context canceled'"
+            "r'error notifying scheduler about finished query. err=EOF'"
+          ];
+        in
+        ''!(${own} && match_any(string(.message) ?? "", [${ended}]))'';
     };
     sinks = {
       metrics = {
