@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
 
-const BUILD = resolve(import.meta.dirname, '../build');
+const BUILD = resolve(process.argv[2] ?? join(import.meta.dirname, '../build'));
 
 type Limits = { js: number; css: number };
 type Budget = {

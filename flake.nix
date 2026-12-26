@@ -84,7 +84,7 @@
             bunLib = bun2nix.packages.${system}.default;
             phoebe-web = pkgs.callPackage ./nix/web.nix {
               bun2nix = bunLib;
-              inherit (phoebe) version;
+              inherit phoebe;
             };
           in
           {

@@ -23,7 +23,7 @@ type Phoebe = {
 };
 
 const BINARY = process.env.PHOEBE ?? resolve(import.meta.dirname, '../../../target/release/phoebe');
-const BUILD = resolve(import.meta.dirname, '../../build');
+const BUILD = process.env.PHOEBE_WEB ?? resolve(import.meta.dirname, '../../build');
 
 /** a port nobody listens on, so that the phone's tests and the desktop's can run side by side */
 const free = () =>
