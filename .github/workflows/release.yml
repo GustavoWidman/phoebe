@@ -1,9 +1,9 @@
 name: release
 
-# A push to main that brings a version with no release yet is checked, built for each
-# system, and pushed to the cache, where phoebe-<system> pins the newest build, then tagged
-# and released at that commit. A push that releases nothing, such as a pull request
-# labeled no-release, builds nothing.
+# A push to main that brings a version with no release yet is built for each system and
+# pushed to the cache, where phoebe-<system> pins the newest build, then tagged and released
+# at that commit. A push that releases nothing, such as a pull request labeled no-release,
+# builds nothing.
 
 on:
   push:
@@ -17,16 +17,23 @@ permissions:
   contents: read
 
 jobs:
-  version:
-    name: Find a version to release
+  plan:
+    name: Find what to release
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
     outputs:
-      release: ${{ steps.find.outputs.release }}
+      release: ${{ steps.version.outputs.release }}
+      checked: ${{ steps.checked.outputs.checked }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
-      - id: find
+          persist-credentials: false
+      - name: Find a version with no release
+        id: version
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -40,43 +47,38 @@ jobs:
             echo "Releasing $tag"
             printf 'release=true\n' >> "$GITHUB_OUTPUT"
           fi
-
-  # A pull request merged by rebase lands with the tree its check already ran on, so the
-  # release reuses that check (VM test and every system included) instead of repeating
-  # it. Any other push, or a failed lookup, runs the full check.
-  checked:
-    name: Find a passing check of this tree
-    needs: version
-    if: needs.version.outputs.release == 'true'
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      actions: read
-    outputs:
-      run: ${{ steps.find.outputs.run }}
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          ref: ${{ github.sha }}
-      - id: find
+      # A pull request merged by rebase lands with the sources its check already ran on, so
+      # the release goes by that check. When a job never passed on them, or the lookup fails,
+      # validate runs those that have to.
+      - name: Find the checks of these sources
+        id: checked
+        if: steps.version.outputs.release == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if run=$(.github/scripts/checked-tree "$GITHUB_SHA"); then
-            echo "Reusing $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run"
-            printf 'run=%s\n' "$run" >> "$GITHUB_OUTPUT"
-          fi
+          jobs=$(yq '.jobs.nix.strategy.matrix.include[].name' .github/workflows/check.yml)
+          for job in $jobs; do
+            run=$(.github/scripts/passed find "$job") || exit 0
+            echo "$job passed: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run"
+          done
+          printf 'checked=true\n' >> "$GITHUB_OUTPUT"
 
   validate:
-    needs: checked
+    needs: plan
+    if: needs.plan.outputs.release == 'true' && needs.plan.outputs.checked != 'true'
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/check.yml
-    with:
-      nix: ${{ needs.checked.outputs.run == '' }}
 
   cache:
     name: Cache ${{ matrix.system }}
-    needs: validate
+    needs: [plan, validate]
+    if: >-
+      !cancelled() && needs.plan.outputs.release == 'true'
+      && (needs.validate.result == 'success' || needs.validate.result == 'skipped')
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
     permissions:
       contents: read
       id-token: write
@@ -91,19 +93,15 @@ jobs:
           - system: aarch64-darwin
             runner: macos-15
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
-      - uses: nixbuild/nix-quick-install-action@v34
-        with:
-          nix_conf: |
-            substituters = https://cache.nixos.org/ https://cache.r3dlust.com
-            trusted-public-keys = cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY= cache.r3dlust.com-1:Wdkf9mes2ued0P7C7CL3Jax1b4KPuJwQpM3h4G/Z+yI=
-            # nix builds one derivation at a time unless told otherwise
-            max-jobs = auto
+          persist-credentials: false
+      - id: nix
+        uses: ./.github/actions/nix
       - name: Configure the niks3 cache
         id: cache
-        uses: Mic92/niks3-action@v1
+        uses: Mic92/niks3-action@6eb1248f040c37bebec898f7939f1b66532e012c # v1.13.0
         with:
           server-url: https://cache.r3dlust.com
           substituter: https://cache.r3dlust.com
@@ -120,27 +118,43 @@ jobs:
           "$NIKS3_BIN" pins list --server-url https://cache.r3dlust.com \
             --auth-token-script "$NIKS3_AUTH_TOKEN_SCRIPT" --json > /dev/null
       - run: nix build .#default .#phoebe-web --print-build-logs
+      - name: Export the dependency builds
+        if: steps.nix.outputs.restored != 'true'
+        run: .github/scripts/deps-cache export
+      # main's own, which every pull request starts from
+      - if: steps.nix.outputs.restored != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/phoebe-deps
+          key: ${{ steps.nix.outputs.key }}
       - name: Publish and pin phoebe and its web app
         env:
           NIKS3_BIN: ${{ steps.cache.outputs.binary-dir }}/niks3
           NIKS3_AUTH_TOKEN_SCRIPT: ${{ steps.cache.outputs.auth-token-script }}
           NIKS3_SERVER_URL: https://cache.r3dlust.com
+          SYSTEM: ${{ matrix.system }}
         run: |
-          .github/scripts/publish-cache phoebe "${{ matrix.system }}" "$(readlink result)"
-          .github/scripts/publish-cache phoebe-web "${{ matrix.system }}" "$(readlink result-1)"
+          .github/scripts/publish-cache phoebe "$SYSTEM" "$(readlink result)"
+          .github/scripts/publish-cache phoebe-web "$SYSTEM" "$(readlink result-1)"
 
   release:
     needs: cache
+    # a skipped validate would skip this too
+    if: ${{ !cancelled() && needs.cache.result == 'success' }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
+          persist-credentials: false
       - name: Tag and release a new version
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_SHA: ${{ github.sha }}
-        run: bash .github/scripts/release-tag.sh
+        run: |
+          gh auth setup-git
+          .github/scripts/release-tag.sh
