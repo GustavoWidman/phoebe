@@ -273,7 +273,7 @@ phoebe's own words instead, and reloads as soon as a node is back.
 | `MachineDown` | page | an `alwaysOn` machine's node exporter is unreachable for 5 minutes |
 | `UnitFailed` | page | a registry service's unit or launchd job has failed for a minute |
 | `UnitFailed` | info | any other systemd unit, or `org.nixos.*` job, has failed for a minute |
-| `ServiceUnreachable` | page | at least two nodes see the same probe fail for 5 minutes (one, in a fleet of one node) |
+| `ServiceUnreachable` | page | at least two nodes see the same probe fail for 5 minutes (one, in a fleet of one node). a target under 35 minutes old whose name never resolved waits, since a resolver that asked before the record existed says "no such name" for half an hour |
 | `ServiceStale` | page | a registry service's heartbeat is more than `within` seconds behind, or missing from its machine, for 5 minutes |
 | `CertExpiring` | info | a probed certificate expires within 14 days |
 | `DiskAlmostFull` | page | a writable filesystem is under 10% free, or under the machine's own `minDiskFree`, for 15 minutes |
