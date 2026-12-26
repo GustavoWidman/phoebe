@@ -81,9 +81,7 @@ in
       urls = mkOption {
         type = types.listOf types.str;
         default = lib.optionals (web.signin.domain != null) (
-          map (
-            node: "https://${node}.${web.signin.domain}:${toString web.signin.port}"
-          ) cfg.fleet.nodes
+          map (node: "https://${node}.${web.signin.domain}:${toString web.signin.port}") cfg.fleet.nodes
         );
         defaultText = lib.literalExpression ''map (node: "https://''${node}.''${domain}:''${toString port}") fleet.nodes'';
         example = [
