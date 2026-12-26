@@ -46,7 +46,11 @@ in
     systemd.services.phoebe-web = {
       description = "phoebe web, the fleet's app";
       wantedBy = [ "multi-user.target" ];
-      wants = [ "network-online.target" ] ++ tailscale ++ lib.optional fetchCert "phoebe-web-cert.service";
+      wants = [
+        "network-online.target"
+      ]
+      ++ tailscale
+      ++ lib.optional fetchCert "phoebe-web-cert.service";
       after = [
         "network-online.target"
         "prometheus.service"
