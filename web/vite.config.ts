@@ -14,8 +14,9 @@ export default defineConfig({
 		// iOS 18 and the desktop browsers of its time draw every color the system uses as
 		// written, so the minifier lowers none of them
 		cssTarget: ['safari18', 'chrome130', 'firefox132'],
-		// Every name under this path carries a content hash.
-		assetsDir: '_app/immutable',
+		// Every name under this path carries a content hash. The server knows the path too, and
+		// answers 404 for a file under it that is not in the build.
+		assetsDir: 'assets',
 		// Every browser the app supports preloads modules itself.
 		modulePreload: { polyfill: false },
 		// what each route loads, for scripts/budget.ts
@@ -28,7 +29,7 @@ export default defineConfig({
 			output: {
 				// the service worker keeps one name, which browsers check for a new build
 				entryFileNames: (chunk) =>
-					chunk.name === 'service-worker' ? SERVICE_WORKER : '_app/immutable/[name]-[hash].js'
+					chunk.name === 'service-worker' ? SERVICE_WORKER : 'assets/[name]-[hash].js'
 			}
 		}
 	},

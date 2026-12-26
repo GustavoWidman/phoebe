@@ -124,19 +124,27 @@ fn fnv(bytes: &[u8]) -> u64 {
     })
 }
 
+/// where the build keeps the files it names by their content
+const HASHED: &str = "/assets";
+
 /// the built app; unknown paths get `index.html`, so the app's own routes
 /// deep-link. the build writes a `.br` and a `.gz` beside every text file,
 /// which go out as they are to a browser that takes them
+///
+/// a hashed file this build does not have is a 404 and never the page: while
+/// a release rolls out, a browser that got the app from one node asks
+/// another for its files, and a page kept under a script's name breaks the
+/// app for as long as it is kept
 fn web(web_dir: &Path) -> Router {
+    let serve = |dir: &Path| ServeDir::new(dir).precompressed_br().precompressed_gzip();
     let index = ServeFile::new(web_dir.join("index.html"))
         .precompressed_br()
         .precompressed_gzip();
-    let files = ServeDir::new(web_dir)
-        .precompressed_br()
-        .precompressed_gzip()
-        .fallback(index);
+    let hashed = serve(&web_dir.join(HASHED.trim_start_matches('/')));
+    let files = serve(web_dir).fallback(index);
     let web_dir: Arc<Path> = web_dir.into();
     Router::new()
+        .nest_service(HASHED, hashed)
         .fallback_service(files)
         .layer(middleware::from_fn(move |request: Request, next: Next| {
             caching(web_dir.clone(), request, next)
@@ -151,14 +159,18 @@ fn web(web_dir: &Path) -> Router {
 /// rules keeps serving an old service worker, which keeps serving an old app
 async fn caching(web_dir: Arc<Path>, mut request: Request, next: Next) -> Response {
     let path = request.uri().path().to_owned();
-    if path.starts_with("/_app/immutable/") {
+    if Path::new(&path).starts_with(HASHED) {
         let mut response = next.run(request).await;
-        if response.status().is_success() {
-            response.headers_mut().insert(
-                header::CACHE_CONTROL,
-                HeaderValue::from_static("public, max-age=31536000, immutable"),
-            );
-        }
+        let status = response.status();
+        let keep = if status.is_success() || status == StatusCode::NOT_MODIFIED {
+            "public, max-age=31536000, immutable"
+        } else {
+            // the next node may have it
+            "no-store"
+        };
+        response
+            .headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static(keep));
         return response;
     }
 

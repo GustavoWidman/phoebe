@@ -88,10 +88,10 @@ fn header_of(response: &axum::response::Response, name: header::HeaderName) -> O
 #[tokio::test]
 async fn a_new_service_worker_reaches_every_cache_whatever_its_size() {
     let dir = std::env::temp_dir().join(format!("phoebe-caching-{}", std::process::id()));
-    std::fs::create_dir_all(dir.join("_app/immutable")).unwrap();
+    std::fs::create_dir_all(dir.join("assets")).unwrap();
     std::fs::write(dir.join("index.html"), "<div id=\"app\"></div>").unwrap();
     std::fs::write(dir.join("service-worker.js"), "const BUILD = 'aaaa';").unwrap();
-    std::fs::write(dir.join("_app/immutable/index-abc.js"), "export {}").unwrap();
+    std::fs::write(dir.join("assets/index-abc.js"), "export {}").unwrap();
 
     let first = fetch(&dir, "/service-worker.js", None).await;
     assert_eq!(first.status(), StatusCode::OK);
@@ -124,10 +124,26 @@ async fn a_new_service_worker_reaches_every_cache_whatever_its_size() {
         Some("no-cache")
     );
 
-    let hashed = fetch(&dir, "/_app/immutable/index-abc.js", None).await;
+    let hashed = fetch(&dir, "/assets/index-abc.js", None).await;
     assert_eq!(
         header_of(&hashed, header::CACHE_CONTROL).as_deref(),
         Some("public, max-age=31536000, immutable")
+    );
+
+    let etag = header_of(&hashed, header::ETAG).expect("an etag");
+    let unchanged = fetch(&dir, "/assets/index-abc.js", Some(&etag)).await;
+    assert_eq!(unchanged.status(), StatusCode::NOT_MODIFIED);
+    assert_eq!(
+        header_of(&unchanged, header::CACHE_CONTROL),
+        header_of(&hashed, header::CACHE_CONTROL)
+    );
+
+    // a file of another build is not the page, and no cache may say it is
+    let other = fetch(&dir, "/assets/index-xyz.js", None).await;
+    assert_eq!(other.status(), StatusCode::NOT_FOUND);
+    assert_eq!(
+        header_of(&other, header::CACHE_CONTROL).as_deref(),
+        Some("no-store")
     );
     std::fs::remove_dir_all(dir).unwrap();
 }

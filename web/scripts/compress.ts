@@ -5,7 +5,7 @@
  * precache list is already written by then, so it never lists these copies.
  *
  * Then writes `<file>.etag`, a quoted content hash, beside every file outside
- * `_app/immutable/`, compressed copies included, for the server to send as the ETag: files
+ * `assets/`, compressed copies included, for the server to send as the ETag: files
  * in the Nix store all share one mtime, so a validator built from mtime and size would call
  * a new `index.html` of the same size unmodified.
  */
@@ -44,7 +44,7 @@ console.log(
 	`compressed build/: ${(raw / 1024).toFixed(0)} KiB of text, ${(br / 1024).toFixed(0)} KiB as br`
 );
 
-const IMMUTABLE = join(BUILD, '_app', 'immutable') + sep;
+const IMMUTABLE = join(BUILD, 'assets') + sep;
 let etags = 0;
 for (const path of [...files(BUILD)].filter((p) => !p.startsWith(IMMUTABLE))) {
 	const hash = createHash('sha256').update(readFileSync(path)).digest('base64url');
