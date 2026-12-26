@@ -1,7 +1,11 @@
 {
   lib,
+  stdenv,
   bun2nix,
-  version,
+  mesa,
+  nodejs,
+  phoebe,
+  playwright-driver,
 }:
 let
   sources = [
@@ -26,7 +30,7 @@ let
     };
 
   common = {
-    inherit version;
+    inherit (phoebe) version;
     bunDeps = bun2nix.fetchBunDeps { bunNix = ../web/.bun.nix; };
     sourceRoot = "source/web";
     dontFixup = true;
@@ -48,6 +52,24 @@ let
         installPhase = "touch $out";
       }
     );
+
+  # the end-to-end tests of one of web/playwright.config.ts's projects, on the server and
+  # the app that ship
+  e2e =
+    project:
+    (check "e2e-${project}" [ ../contract/push.json ../web/tests ../web/playwright.config.ts ] ''
+      export HOME=$TMPDIR
+      node node_modules/@playwright/test/cli.js test --project ${project}
+    '').overrideAttrs
+      (old: {
+        nativeBuildInputs = old.nativeBuildInputs ++ [ nodejs ];
+        PHOEBE = lib.getExe phoebe;
+        PHOEBE_WEB = web;
+        PLAYWRIGHT_BROWSERS_PATH = playwright-driver.browsers;
+        PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS = "1";
+        # webkit opens no page without an EGL display, and a sandbox has no graphics driver
+        __EGL_VENDOR_LIBRARY_FILENAMES = "${mesa}/share/glvnd/egl_vendor.d/50_mesa.json";
+      });
 
   # the static build, with a .br, .gz and .etag beside each file for the server
   # to send as they are
@@ -82,8 +104,7 @@ let
         ] "bun --bun run test";
         # fails when a route's cold path outgrows web/perf-budget.json
         budget = check "budget" [ ../web/scripts/budget.ts ../web/perf-budget.json ] ''
-          bun --bun run build
-          bun --bun scripts/budget.ts
+          bun --bun scripts/budget.ts ${web}
         '';
         # fails on any value in the built CSS or the markup that web/design/system.md
         # does not list
@@ -106,6 +127,10 @@ let
               bun --bun run check
               bun --bun run lint
             '';
+      }
+      // lib.optionalAttrs stdenv.hostPlatform.isLinux {
+        e2e-phone = e2e "phone";
+        e2e-desktop = e2e "desktop";
       };
     }
   );
