@@ -1,14 +1,26 @@
 //! the node's Loki, which holds every machine's logs: pages of lines over
 //! its HTTP API, and the lines that arrive over its tail websocket
 
-use std::{fmt, sync::Arc, time::Duration};
+use std::{
+    fmt,
+    pin::Pin,
+    sync::Arc,
+    task::{Context, Poll},
+    time::Duration,
+};
 
 use eyre::{Result, WrapErr, bail, eyre};
 use futures_util::{Stream, StreamExt};
 use serde::Deserialize;
-use tokio::sync::Semaphore;
-use tokio_tungstenite::tungstenite::{
-    Message, client::IntoClientRequest, http::HeaderValue, http::Request,
+use tokio::{net::TcpStream, runtime::Handle, sync::Semaphore};
+use tokio_tungstenite::{
+    MaybeTlsStream, WebSocketStream,
+    tungstenite::{
+        self, Message,
+        client::IntoClientRequest,
+        http::{HeaderValue, Request},
+        protocol::{CloseFrame, frame::coding::CloseCode},
+    },
 };
 
 use super::{
@@ -27,6 +39,8 @@ pub const MOST: usize = 5_000;
 /// asks for streams by their labels alone. without it Loki splits a stream
 /// by the level it guesses for each line, and the lines' order with it
 const BY_LABELS: (&str, &str) = ("X-Loki-Response-Encoding-Flags", "categorize-labels");
+/// how long Loki may take to answer a tail's goodbye
+const GOODBYE: Duration = Duration::from_secs(5);
 
 /// one line as Loki stores it, with the labels of its stream
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -248,7 +262,7 @@ impl Loki {
             .wrap_err_with(|| format!("{} did not open a tail in time", self.authority))?
             .wrap_err_with(|| format!("{} refused a tail", self.authority))?;
         // a stream that ends at the first error, as nothing follows one
-        Ok(socket
+        Ok(OpenTail(Some(socket))
             .take_while(|message| std::future::ready(message.is_ok()))
             .map(|message| match message {
                 Ok(Message::Text(text)) => tailed(text.as_str()).unwrap_or_else(|error| {
@@ -270,6 +284,44 @@ impl Loki {
             .headers_mut()
             .insert(BY_LABELS.0, HeaderValue::from_static(BY_LABELS.1));
         Ok(request)
+    }
+}
+
+/// the socket of a tail, closed as the protocol asks however the tail ends:
+/// Loki logs an error for each one that goes away without a word
+struct OpenTail(Option<WebSocketStream<MaybeTlsStream<TcpStream>>>);
+
+impl Stream for OpenTail {
+    type Item = Result<Message, tungstenite::Error>;
+
+    fn poll_next(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        match &mut self.0 {
+            Some(socket) => socket.poll_next_unpin(context),
+            None => Poll::Ready(None),
+        }
+    }
+}
+
+impl Drop for OpenTail {
+    fn drop(&mut self) {
+        let (Some(mut socket), Ok(runtime)) = (self.0.take(), Handle::try_current()) else {
+            return;
+        };
+        runtime.spawn(async move {
+            // Loki takes a close that names no code for an error as well
+            let normal = CloseFrame {
+                code: CloseCode::Normal,
+                reason: "".into(),
+            };
+            let goodbye = async {
+                if socket.close(Some(normal)).await.is_ok() {
+                    // a connection dropped with lines unread is reset, which
+                    // can reach Loki before the goodbye does
+                    while let Some(Ok(_)) = socket.next().await {}
+                }
+            };
+            let _ = tokio::time::timeout(GOODBYE, goodbye).await;
+        });
     }
 }
 
