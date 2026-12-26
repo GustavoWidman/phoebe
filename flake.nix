@@ -98,6 +98,16 @@
               '';
             };
 
+            apps.demo = {
+              type = "app";
+              program = toString (
+                pkgs.writeShellScript "phoebe-demo" ''
+                  exec ${lib.getExe phoebe} web --fixture --web-dir ${phoebe-web} "$@"
+                ''
+              );
+              meta.description = "the app over a simulated fleet, on http://127.0.0.1:7980";
+            };
+
             checks = {
               inherit phoebe phoebe-web;
             }
