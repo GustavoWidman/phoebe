@@ -16,12 +16,15 @@ const isPage = (res: Response) => (res.headers.get('content-type') ?? '').starts
  * Whether `files`, by path, are one build that can open. Several nodes answer for the site, and
  * while a release reaches them one by one, some still have the build before: they answer with
  * its page, both for the shell and in place of a file they do not know. So the shell must load
- * files that are here, and nothing but the shell may be a page.
+ * files that are here, and nothing but the shell may be a page. What Cloudflare serves under
+ * `/cdn-cgi/` is its own, and it may add it to the shell.
  */
 export async function whole(files: Map<string, Response>): Promise<boolean> {
 	const shell = files.get(SHELL);
 	if (!shell) return false;
 	for (const [path, res] of files) if (!res.ok || isPage(res) !== (path === SHELL)) return false;
-	const loads = [...(await shell.clone().text()).matchAll(/(?:src|href)="(\/[^"]+\.(?:js|css))"/g)];
+	const loads = [
+		...(await shell.clone().text()).matchAll(/(?:src|href)="(\/(?!cdn-cgi\/)[^"]+\.(?:js|css))"/g)
+	];
 	return loads.length > 0 && loads.every(([, path]) => files.has(path));
 }
