@@ -16,7 +16,7 @@ use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
 };
-use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::{Message, protocol::frame::coding::CloseCode};
 
 use super::Recorded;
 use crate::web::{
@@ -44,6 +44,8 @@ struct Loki {
     patience: i64,
     tails: Vec<Tail>,
     opened: AtomicUsize,
+    /// the code each tail its client ended was closed with, if any
+    ended: Mutex<Vec<Option<CloseCode>>>,
     /// the most lines a query may read; the filter of one that names a level
     /// finds nothing but the errors
     readable: usize,
@@ -176,7 +178,14 @@ impl Loki {
                     return;
                 }
             }
-            tokio::time::sleep(Duration::from_millis(20)).await;
+            let code = match tokio::time::timeout(Duration::from_millis(20), socket.next()).await {
+                Err(_) => continue,
+                Ok(Some(Ok(Message::Close(frame)))) => frame.map(|frame| frame.code),
+                Ok(Some(Ok(_))) => continue,
+                Ok(Some(Err(_)) | None) => None,
+            };
+            self.ended.lock().unwrap().push(code);
+            return;
         }
     }
 }
@@ -195,6 +204,7 @@ fn loki(patience: i64, tails: Vec<Tail>) -> Arc<Loki> {
         patience,
         tails,
         opened: AtomicUsize::new(0),
+        ended: Mutex::default(),
         readable: usize::MAX,
         slow: Duration::ZERO,
         stalled: AtomicBool::new(false),
@@ -353,6 +363,26 @@ async fn a_line_from_the_future_does_not_hide_those_of_an_outage() {
     tokio::time::sleep(Duration::from_millis(700)).await;
     loki.down.store(false, Ordering::SeqCst);
     assert_eq!(first(&mut tail, 1).await, ["during the outage"]);
+}
+
+#[tokio::test]
+async fn a_tail_nobody_reads_any_more_is_closed_as_one_that_went_well() {
+    let loki = loki(i64::MAX, Vec::new());
+    let live = loki.live().await;
+    let mut tail = Box::pin(live.tail(&LogTailQuery::default()).await.unwrap());
+    loki.write(now() * MS, "read");
+    assert_eq!(first(&mut tail, 1).await, ["read"]);
+    assert!(loki.ended.lock().unwrap().is_empty());
+
+    drop(tail);
+    let ended = async {
+        while loki.ended.lock().unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    let ended = tokio::time::timeout(Duration::from_secs(10), ended).await;
+    ended.expect("the tail ends");
+    assert_eq!(*loki.ended.lock().unwrap(), [Some(CloseCode::Normal)]);
 }
 
 /// with no answer to wait for, time passes at once
