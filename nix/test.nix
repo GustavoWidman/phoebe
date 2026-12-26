@@ -569,13 +569,15 @@ in
     with subtest("a node is in the tunnel only while its stores answer"):
         node1.wait_until_succeeds("journalctl -u phoebe-web | grep -q 'ready to serve'", timeout=60)
         assert cloudflared(node1), "node1 is ready, but runs no cloudflared"
-        node1.systemctl("stop loki.service")
+        # loki says it is not ready from the start of its stop, which can take most of a minute
+        node1.systemctl("stop --no-block loki.service")
+        node1.wait_until_fails("curl -fsS -m 1 localhost:3100/ready", timeout=30)
         stopped = time.monotonic()
         # five failed probes two seconds apart, then cloudflared's way out
         node1.wait_until_succeeds("! pgrep -u phoebe-web -f 'cloudflared tunnel'", timeout=30)
         took = time.monotonic() - stopped
         assert 8 <= took <= 25, f"the tunnel closed {took:.0f}s after loki stopped"
-        node1.succeed("journalctl -u phoebe-web | grep -q \"not ready to serve: this node's loki does not answer\"")
+        node1.succeed("journalctl -u phoebe-web | grep -qE \"not ready to serve: this node's loki (is not ready|does not answer)\"")
         node1.succeed("journalctl -u phoebe-web | grep -q 'leaving the tunnel'")
         assert cloudflared(node2), "node2 left the tunnel with node1"
         node1.systemctl("start loki.service")
