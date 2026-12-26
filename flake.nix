@@ -71,6 +71,7 @@
 
         perSystem =
           {
+            config,
             pkgs,
             lib,
             system,
@@ -116,6 +117,46 @@
                 nix-darwin
                 ;
             };
+
+            # the checks as the jobs of .github/workflows/check.yml share them out
+            legacyPackages.ci =
+              let
+                named = builtins.mapAttrs (_: names: lib.getAttrs names config.checks) (
+                  {
+                    # these read sources alone, so one system answers for all
+                    sources = [
+                      "phoebe-web-budget"
+                      "phoebe-web-check"
+                      "phoebe-web-design"
+                      "phoebe-web-unit"
+                      "nix-fmt"
+                      "workflows"
+                      "fmt"
+                    ];
+                  }
+                  // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+                    vm = [ "nixos" ];
+                    browsers = [
+                      "phoebe-web-e2e-desktop"
+                      "phoebe-web-e2e-phone"
+                    ];
+                  }
+                );
+                others = removeAttrs config.checks (lib.concatMap builtins.attrNames (builtins.attrValues named));
+              in
+              builtins.mapAttrs (name: pkgs.linkFarm "phoebe-ci-${name}") (
+                named
+                // {
+                  # whatever no other job names, so a new check always runs somewhere
+                  system = others;
+                  # what only a lockfile changes, kept from one run to the next
+                  deps = {
+                    crates = phoebe.cargoVendorDir;
+                    cargo = phoebe.cargoArtifacts;
+                    bun = phoebe-web.bunDeps;
+                  };
+                }
+              );
 
             devshells.default = {
               packages = with pkgs; [

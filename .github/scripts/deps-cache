@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Moves `.#ci.deps`, the builds only a lockfile changes, between the nix store and
+# $RUNNER_TEMP/phoebe-deps, a local binary cache that the workflows keep in the GitHub
+# Actions cache.
+#
+#   deps-cache locate   prints their cache key, as a step output
+#   deps-cache import   takes them from the restored cache into the store
+#   deps-cache export   writes them into the cache to be saved
+#
+# The key is their store path's hash, so an entry only ever restores the exact builds a
+# job is about to need.
+set -euo pipefail
+
+cache="${RUNNER_TEMP:?missing runner temp directory}/phoebe-deps"
+path=$(nix eval --raw .#ci.deps.outPath)
+
+case "${1:-}" in
+  locate)
+    hash=$(basename "$path")
+    printf 'key=phoebe-deps-%s-%s\n' "$RUNNER_OS-$RUNNER_ARCH" "${hash%%-*}"
+    ;;
+  import)
+    # unsigned, and trusted because only this repository's workflows write the cache: a
+    # pull request's entries reach no other branch, so a release only sees main's
+    nix copy --no-check-sigs --from "file://$cache" "$path"
+    ;;
+  export)
+    nix build --no-link .#ci.deps
+    # the Actions cache compresses what it keeps
+    nix copy --to "file://$cache?compression=none" "$path"
+    du -sh "$cache"
+    ;;
+  *)
+    printf 'usage: %s locate | import | export\n' "$0" >&2
+    exit 64
+    ;;
+esac

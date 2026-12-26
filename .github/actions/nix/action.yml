@@ -1,0 +1,33 @@
+name: nix
+description: >-
+  Installs nix, and restores from the GitHub Actions cache what only a lockfile changes:
+  the vendored crates, every dependency's build and the web app's packages.
+outputs:
+  key:
+    description: The cache key those builds go by
+    value: ${{ steps.locate.outputs.key }}
+  restored:
+    description: "'true' when the cache held them, and empty when it didn't"
+    value: ${{ steps.restore.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - uses: nixbuild/nix-quick-install-action@e0ea8f6061c766e5c1d927cea8be769a1c5108a9 # v36
+      with:
+        # nix builds one derivation at a time unless told otherwise
+        nix_conf: |
+          substituters = https://cache.nixos.org/ https://cache.r3dlust.com
+          trusted-public-keys = cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY= cache.r3dlust.com-1:Wdkf9mes2ued0P7C7CL3Jax1b4KPuJwQpM3h4G/Z+yI=
+          max-jobs = auto
+          system-features = nixos-test benchmark big-parallel kvm
+    - id: locate
+      shell: bash
+      run: .github/scripts/deps-cache locate >> "$GITHUB_OUTPUT"
+    - id: restore
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/phoebe-deps
+        key: ${{ steps.locate.outputs.key }}
+    - if: steps.restore.outputs.cache-hit == 'true'
+      shell: bash
+      run: .github/scripts/deps-cache import

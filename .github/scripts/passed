@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Finds a pull request's check that already passed on the same sources, so that nothing is
+# checked twice.
+#
+#   passed key          prints what a passing job's artifact is named after: a digest of
+#                       every tracked file but those no check reads
+#   passed find <job>   prints the run the job passed in on these sources, or fails
+set -euo pipefail
+
+# the readme and its pictures are for people; no check reads them
+key() {
+  git ls-tree -r HEAD | awk -F '\t' '$2 !~ /^(readme\.md$|LICENSE$|docs\/)/' | git hash-object --stdin
+}
+
+case "${1:-}" in
+  key) key ;;
+  find)
+    : "${GITHUB_REPOSITORY:?missing repository}"
+    name="passed-${2:?missing job}-$(key)"
+    runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$name&per_page=100" \
+      --jq '.artifacts[] | select(.expired | not) | .workflow_run.id')
+    # Only runs from branches of this repository count: a fork's pull request runs the
+    # fork's workflow file, which could upload the artifact without checking anything.
+    for run in $runs; do
+      if gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '
+        select(
+          .path == ".github/workflows/check.yml"
+          and .event == "pull_request"
+          and .head_repository.full_name == .repository.full_name
+        ) | .id
+      ' | grep -q .; then
+        printf '%s\n' "$run"
+        exit 0
+      fi
+    done
+    printf 'no run where %s passed on these sources\n' "$2" >&2
+    exit 1
+    ;;
+  *)
+    printf 'usage: %s key | find <job>\n' "$0" >&2
+    exit 64
+    ;;
+esac
