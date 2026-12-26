@@ -93,6 +93,7 @@ craneLib.buildPackage (
           cargoClippyExtraArgs = "--all-targets -- --deny warnings";
         }
       );
+      fmt = craneLib.cargoFmt { inherit (args) src; };
     };
 
     meta = {
