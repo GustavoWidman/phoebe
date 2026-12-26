@@ -13,9 +13,12 @@ import { dirname, resolve } from 'node:path';
 import { chromium } from '@playwright/test';
 
 const root = resolve(import.meta.dirname, '..');
-/** --bg and --acc of each theme, from design/system.md */
-const LIGHT = { bg: '#f6f6f3', acc: 'oklch(0.54 0.2 295)' };
-const DARK = { bg: '#0b0b0c', acc: 'oklch(0.74 0.15 295)' };
+/**
+ * --bg and --acc of each theme, from design/system.md. The accents are in hex, since macOS's
+ * own SVG renderer, which can be what draws a tab's icon, paints an oklch() black.
+ */
+const LIGHT = { bg: '#f6f6f3', acc: '#7b4bd4' };
+const DARK = { bg: '#0b0b0c', acc: '#b296ff' };
 
 /**
  * The tile, with the crescent's disc `size` of it across: the disc in the accent, and the
