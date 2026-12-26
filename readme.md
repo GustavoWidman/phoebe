@@ -340,6 +340,11 @@ one that dies while the node is ready comes back after 1, 2, 5, then 10 s. it
 stays in the app's process group, so systemd's control group and launchd's
 process group take it down with the app however that dies.
 
+what cloudflared logs goes to the app's own log, minus what it calls an error
+and isn't: a request whose browser went away, which is how every live stream
+ends, and its connections closing once it's told to leave. a connection lost
+for any other reason stays in.
+
 with no node in the tunnel cloudflare answers 530. `lib.offlineWorker {
 nodes }` is a Worker for the app's route that answers with phoebe's own
 offline page instead, listing the nodes and reloading as soon as one is back,
