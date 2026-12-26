@@ -163,13 +163,13 @@ commits follow conventional commits, and a pull request raises the version in
 a push to `main` that brings a version with no release yet builds phoebe for
 x86_64-linux, aarch64-linux and aarch64-darwin, pushes it and the web app to
 `https://cache.r3dlust.com`, pinned as `phoebe-<system>` and
-`phoebe-web-<system>`, then tags it `v<version>` and releases it. a push that
-releases nothing builds nothing.
+`phoebe-web-<system>`, then tags it `v<version>`, releases it and moves the
+`stable` branch to it. a push that releases nothing builds nothing.
 
 the modules put phoebe in every machine's system packages, so a fleet should
-take a release tag as its input and keep the input's own `nixpkgs`: then every
-machine gets that exact build from the cache, and none of them compiles rust
-or builds the web app.
+follow `stable` and keep the input's own `nixpkgs`: then every machine gets a
+build that is in the cache, and none of them compiles rust or builds the web
+app.
 
 ## file structure
 
