@@ -292,8 +292,13 @@ let
               " unless on(machine, name) (${concatStringsSep " or " (map unitSeries units)})"
             )
           ) "1m" "{{ $labels.name }} failed on {{ $labels.machine }}")
+          # every node probes a new name as soon as its own configuration has it,
+          # which can be before the one that creates the record is applied, and a
+          # resolver that asked too early keeps answering "no such name" for the
+          # zone's negative ttl, 30 minutes on cloudflare. so a target under 35
+          # minutes old whose name has never resolved doesn't count yet
           (rule "ServiceUnreachable" "page"
-            "count by (service, machine, kind, target) (probe_success == 0) >= ${toString agree}"
+            "count by (service, machine, kind, target) (probe_success == 0 unless (max_over_time(probe_ip_protocol[35m]) == 0 unless probe_success offset 35m)) >= ${toString agree}"
             # as long as MachineDown, whose scrapes fail sooner than probes do,
             # so a machine going down fires MachineDown first and the
             # alertmanager holds back the unreachable services behind it

@@ -399,6 +399,70 @@ let
         ];
       }
       {
+        # a target new to the fleet waits for its name: resolvers that asked
+        # before the record existed keep saying there is none. n3 has the names
+        # in its hosts file, so it resolves all of them
+        interval = "1m";
+        input_series =
+          let
+            # what one node sees of a target: whether the probe passes, and the
+            # ip version its name resolved to, 0 when it didn't
+            seen = name: prober: success: protocol: [
+              (series "probe_success" (probe name "n2" "http" "https://${name}.example.com" prober) success)
+              (series "probe_ip_protocol" (probe name "n2" "http" "https://${name}.example.com" prober) protocol)
+            ];
+            both =
+              name: success: protocol:
+              seen name "n1" success protocol ++ seen name "n2" success protocol;
+          in
+          # its record never appears
+          both "never" "0x95" "0x95"
+          ++ seen "never" "n3" "1x95" "4x95"
+          # its record appears once the resolvers have forgotten
+          ++ both "late" "0x29 1x65" "0x29 4x65"
+          # its name resolves from the start and nothing answers there
+          ++ both "refused" "0x95" "4x95"
+          # an old target that loses its record
+          ++ both "lost" "1x40 0x54" "4x40 0x54";
+        alert_rule_test =
+          let
+            unreachable = name: {
+              exp_labels = {
+                service = name;
+                machine = "n2";
+                kind = "http";
+                target = "https://${name}.example.com";
+                severity = "page";
+              };
+              exp_annotations.summary = "${name} on n2 is unreachable at https://${name}.example.com from 2 nodes";
+            };
+            at = eval_time: names: {
+              inherit eval_time;
+              alertname = "ServiceUnreachable";
+              exp_alerts = map unreachable names;
+            };
+          in
+          [
+            (at "4m" [ ])
+            (at "6m" [ "refused" ])
+            (at "39m" [ "refused" ])
+            (at "42m" [
+              "never"
+              "refused"
+            ])
+            (at "48m" [
+              "lost"
+              "never"
+              "refused"
+            ])
+            (at "90m" [
+              "lost"
+              "never"
+              "refused"
+            ])
+          ];
+      }
+      {
         # a fleet service's unit pages on either platform, on its own machine
         # alone; any other failed unit only informs
         interval = "15s";
