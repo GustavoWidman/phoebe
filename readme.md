@@ -111,12 +111,13 @@ machine does with its logs while nobody answers.
 
 ## putting it on a fleet
 
-take a release as a flake input, and leave its `nixpkgs` alone (no `follows`),
-so that every machine gets the build that was tested:
+follow the `stable` branch, which moves to every release once its builds are in
+[the cache](#releases), and leave its `nixpkgs` alone (no `follows`), so that
+every machine gets the build that was tested:
 
 ```nix
 # flake.nix
-inputs.phoebe.url = "github:GustavoWidman/phoebe/v0.12.4";
+inputs.phoebe.url = "github:GustavoWidman/phoebe/stable";
 ```
 
 ### the registry
