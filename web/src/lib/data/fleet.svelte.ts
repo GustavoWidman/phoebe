@@ -73,6 +73,7 @@ export class Fleet {
 	constructor() {
 		const kept = recall('fleet');
 		if (kept) this.#take(kept);
+		clock.set(Date.now() + (recall('skew') ?? 0));
 	}
 
 	vitals = (machine: string): Vitals | null => this.pulse.machines[machine] ?? null;
@@ -116,16 +117,17 @@ export class Fleet {
 	/** opens the stream; returns what closes it */
 	connect(): () => void {
 		const keep = () => {
-			if (this.known && this.servedBy)
-				remember('fleet', {
-					schema: SCHEMA,
-					served_by: this.servedBy,
-					nodes: this.nodes,
-					machines: this.machines,
-					services: this.services,
-					alerts: this.alerts,
-					pulse: this.pulse
-				});
+			if (!this.known || !this.servedBy) return;
+			remember('skew', clock.skew);
+			remember('fleet', {
+				schema: SCHEMA,
+				served_by: this.servedBy,
+				nodes: this.nodes,
+				machines: this.machines,
+				services: this.services,
+				alerts: this.alerts,
+				pulse: this.pulse
+			});
 		};
 		const shown = () => {
 			if (document.hidden) return keep();

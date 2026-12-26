@@ -134,6 +134,17 @@ test('a link to the past opens on a device whose clock is far ahead', async ({ p
 	expect(Number(await slider(page).getAttribute('aria-valuemax'))).toBeLessThanOrEqual(fleet.now);
 });
 
+test('a device whose clock is wrong opens on the right ages', async ({ page, fleet: _ }) => {
+	await page.goto('/');
+	const age = page.getByRole('main').locator('time').first();
+	await expect(h1(page)).toHaveText('3 things are wrong');
+	const told = (await age.textContent())!;
+	// the page has only what the device kept
+	await page.route('**/api/stream', () => {});
+	await page.reload();
+	await expect(age).toHaveText(told);
+});
+
 test('the month the alerts span is left with them, also after a reload', async ({
 	page,
 	fleet: _
