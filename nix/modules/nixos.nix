@@ -11,7 +11,8 @@ let
   cfg = config.services.phoebe;
   inherit (cfg.alerting) receivers;
   credential = name: "phoebe-receiver-${name}";
-  generated = import ./config.nix {
+  inherit (cfg) generated;
+  asRegistered = import ./config.nix {
     inherit lib cfg;
     listen = "0.0.0.0";
     dirs = {
@@ -37,7 +38,7 @@ in
   config = lib.mkIf cfg.enable (
     lib.mkMerge [
       {
-        services.phoebe.generated = generated;
+        services.phoebe.generated = asRegistered;
         environment.etc."phoebe/fleet.json".text = builtins.toJSON generated.fleet;
 
         services.prometheus.exporters.node = {

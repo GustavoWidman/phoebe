@@ -22,12 +22,62 @@ let
     "agent"
   ];
 
+  # everything the stores wait for takes a fifth of its time here. rules-check.nix
+  # holds the rules to the waits a fleet has, and this test is about what
+  # happens once they are over
+  hurried =
+    { lib, ... }:
+    let
+      units = {
+        s = 1;
+        m = 60;
+        h = 3600;
+      };
+      fifth =
+        duration:
+        let
+          parts = builtins.match "([0-9]+)([smh])" duration;
+        in
+        "${toString (lib.toInt (lib.head parts) * units.${lib.last parts} / 5)}s";
+      hurry = names: lib.mapAttrs (name: value: if lib.elem name names then fifth value else value);
+      scrape = hurry [
+        "scrape_interval"
+        "evaluation_interval"
+      ];
+    in
+    {
+      options.services.phoebe.generated = lib.mkOption {
+        apply =
+          generated:
+          generated
+          // {
+            rules.groups = map (
+              group: group // { rules = map (hurry [ "for" ]) group.rules; }
+            ) generated.rules.groups;
+            prometheus =
+              rules:
+              let
+                prometheus = generated.prometheus rules;
+              in
+              prometheus
+              // {
+                global = scrape prometheus.global;
+                scrape_configs = map scrape prometheus.scrape_configs;
+              };
+            alertmanager = generated.alertmanager // {
+              route = hurry [ "group_wait" ] generated.alertmanager.route;
+            };
+          };
+      };
+    };
+
   machine =
     extra:
     { lib, nodes, ... }:
     {
       imports = [
         self.nixosModules.default
+        hurried
         extra
       ];
 
@@ -411,7 +461,7 @@ in
             node1.sleep(5)
         # the second alertmanager in the cluster waits 15 seconds for the
         # first one's notice before it would send its own
-        node1.sleep(60)
+        node1.sleep(25)
         sent = pushed("demo failed on agent")
         assert len(sent) == 1, sent
         by, push = sent[0]
@@ -455,7 +505,7 @@ in
             prometheus(node, 'batch_healthy_timestamp_seconds{machine="agent"}', 'map(.value[1]) == ["1000000000"]')
 
     with subtest("a stale heartbeat and missing ones page, each with its service and machine"):
-        # the gauges were stale and missing from boot; ServiceStale waits 5 minutes
+        # the gauges were stale and missing from boot
         stale = 'map(.metric | del(.__name__, .alertname, .alertstate)) | sort_by(.service, .machine) == ' + json.dumps([
             {"machine": "agent", "service": "batch", "severity": "page"},
             {"machine": "agent", "service": "ghost", "severity": "page"},
