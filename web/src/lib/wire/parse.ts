@@ -58,7 +58,7 @@ const fail = (at: string, want: string): never => {
 };
 
 const str: Parser<string> = (v, at) => (typeof v === 'string' ? v : fail(at, 'a string'));
-const num: Parser<number> = (v, at) =>
+export const num: Parser<number> = (v, at) =>
 	typeof v === 'number' && Number.isFinite(v) ? v : fail(at, 'a number');
 const bool: Parser<boolean> = (v, at) => (typeof v === 'boolean' ? v : fail(at, 'true or false'));
 const ms = num as Parser<Ms>;

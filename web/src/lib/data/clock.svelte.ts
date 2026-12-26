@@ -29,6 +29,10 @@ export const clock = {
 	get minute(): Ms {
 		return minute;
 	},
+	/** how far the fleet's time is ahead of this device's */
+	get skew() {
+		return skew;
+	},
 	/** the fleet says it is `at` */
 	set(at: Ms) {
 		const next = at - Date.now();
