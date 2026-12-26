@@ -2,8 +2,9 @@
  * Keeps phoebe opening without the network. Each build precaches itself under its own cache and
  * serves every navigation from the cached shell, so a launch never waits on a node; `/api` is
  * left to the network. A new build installs in the background and takes over at the next launch,
- * or as soon as nobody looks at the app. One that speaks another contract with the server takes
- * over at once, since the build before it cannot read what the server says any more.
+ * or as soon as nobody looks at the app. It takes over at once when the build before it is no
+ * use: one that speaks another contract with the server cannot read what the server says any
+ * more, and one that is not whole cannot open.
  *
  * It also shows phoebe's notifications where the browser does not show them by itself, and a
  * tap on one opens the alert it names, in the window already open if there is one.
@@ -11,7 +12,7 @@
 /// <reference lib="webworker" />
 import { markChanged } from './changed.ts';
 import { notice, target, type Navigate } from './notice.ts';
-import { precacheRequests } from './precache.ts';
+import { SHELL, precacheRequests, whole } from './precache.ts';
 
 const sw = self as unknown as ServiceWorkerGlobalScope;
 
@@ -22,16 +23,21 @@ const FILES: string[] = JSON.parse('__PHOEBE_FILES__');
 /** what every cache of a build that speaks this build's contract begins with */
 const SPEAKS = `phoebe-__PHOEBE_SCHEMA__-`;
 const CACHE = SPEAKS + BUILD;
-const SHELL = '/';
 const PRECACHE = [SHELL, ...FILES];
 const precached = new Set(PRECACHE);
 
 sw.addEventListener('install', (event) => {
 	event.waitUntil(
 		(async () => {
+			const answers = await Promise.all(
+				precacheRequests(PRECACHE, sw.location.origin).map((request) => fetch(request))
+			);
+			const files = new Map(PRECACHE.map((path, i) => [path, answers[i]]));
+			// the browser tries again the next time it looks for a new build
+			if (!(await whole(files))) throw new Error('not every node has this build yet');
 			const cache = await caches.open(CACHE);
-			await cache.addAll(precacheRequests(PRECACHE, sw.location.origin));
-			if ((await earlier()).some(foreign)) await sw.skipWaiting();
+			await Promise.all([...files].map(([path, answer]) => cache.put(path, answer)));
+			if (await useless(await earlier())) await sw.skipWaiting();
 		})()
 	);
 });
@@ -39,7 +45,22 @@ sw.addEventListener('install', (event) => {
 /** the caches of the builds before this one */
 const earlier = async () =>
 	(await caches.keys()).filter((key) => key.startsWith('phoebe-') && key !== CACHE);
-const foreign = (key: string) => !key.startsWith(SPEAKS);
+
+/** whether one of the builds kept in `keys` can no longer show the fleet */
+const useless = async (keys: string[]) =>
+	(await Promise.all(keys.map(async (key) => !key.startsWith(SPEAKS) || !(await opens(key))))).some(
+		Boolean
+	);
+
+async function opens(key: string): Promise<boolean> {
+	const cache = await caches.open(key);
+	const files = new Map<string, Response>();
+	for (const request of await cache.keys()) {
+		const kept = await cache.match(request);
+		if (kept) files.set(new URL(request.url).pathname, kept);
+	}
+	return whole(files);
+}
 
 /** told by the app to take over, which it says as it leaves the screen */
 let told = false;
@@ -59,8 +80,9 @@ sw.addEventListener('activate', (event) => {
 	event.waitUntil(
 		(async () => {
 			const old = await earlier();
+			const now = told || (await useless(old));
 			await Promise.all(old.map((key) => caches.delete(key)));
-			if (!told && !old.some(foreign)) return;
+			if (!now) return;
 			await sw.clients.claim();
 			const windows = await sw.clients.matchAll({ type: 'window' });
 			// not waited for: a page asks this worker for itself, which answers once it is active
