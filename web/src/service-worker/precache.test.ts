@@ -38,6 +38,12 @@ describe('a build is kept whole or not at all', () => {
 		expect(await whole(build())).toBe(true);
 	});
 
+	test('with a script Cloudflare added to the page', async () => {
+		const shell = await page('/assets/index-new.js').text();
+		const added = file('text/html', `${shell}<script src="/cdn-cgi/scripts/x.min.js"></script>`);
+		expect(await whole(build([['/', added]]))).toBe(true);
+	});
+
 	test('not with the page of a node that has another build', async () => {
 		expect(await whole(build([['/', page('/_app/immutable/index-old.js')]]))).toBe(false);
 	});
