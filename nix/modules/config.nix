@@ -245,6 +245,11 @@ let
         optional (alwaysOn != [ ]) (
           rule "MachineDown" "page" ''up{job="node", machine=~"${oneOf alwaysOn}"} == 0'' "5m"
             "{{ $labels.machine }} is down"
+          # a machine's services answer after its node exporter does, so the
+          # alert outlasts the return and goes on holding theirs back
+          // {
+            keep_firing_for = "5m";
+          }
         )
         ++ map (
           service:

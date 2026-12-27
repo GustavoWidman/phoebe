@@ -271,7 +271,7 @@ phoebe's own words instead, and reloads as soon as a node is back.
 
 | alert | severity | fires when |
 | --- | --- | --- |
-| `MachineDown` | page | an `alwaysOn` machine's node exporter is unreachable for 5 minutes |
+| `MachineDown` | page | an `alwaysOn` machine's node exporter is unreachable for 5 minutes. it clears 5 minutes after the machine answers again |
 | `UnitFailed` | page | a registry service's unit or launchd job has failed for a minute |
 | `UnitFailed` | info | any other systemd unit, or `org.nixos.*` job, has failed for a minute |
 | `ServiceUnreachable` | page | at least two nodes see the same probe fail for 5 minutes (one, in a fleet of one node). a target under 35 minutes old whose name never resolved waits, since a resolver that asked before the record existed says "no such name" for half an hour |
