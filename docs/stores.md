@@ -101,6 +101,9 @@ machine, it holds back that machine's `ServiceUnreachable`, `ServiceStale`,
 one notification. that only works because `MachineDown` fires first: its
 scrapes fail within 15 seconds, probes within a minute, and a heartbeat goes
 missing with the scrape that lost it, and all three rules wait 5 minutes.
+`MachineDown` also keeps firing for 5 minutes after the machine answers again.
+services come up after the node exporter does, and their alerts, still firing,
+would otherwise go out as the machine returns.
 
 ## receivers
 

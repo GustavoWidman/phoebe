@@ -339,6 +339,32 @@ let
         ];
       }
       {
+        # a machine's services answer after its node exporter does, so
+        # MachineDown outlasts the machine's return and goes on holding their
+        # alerts back
+        interval = "15s";
+        input_series = [ (series "up" (node "n2") "0x28 1x40") ];
+        alert_rule_test = [
+          {
+            eval_time = "9m";
+            alertname = "MachineDown";
+            exp_alerts = [
+              {
+                exp_labels = node "n2" // {
+                  severity = "page";
+                };
+                exp_annotations.summary = "n2 is down";
+              }
+            ];
+          }
+          {
+            eval_time = "13m";
+            alertname = "MachineDown";
+            exp_alerts = [ ];
+          }
+        ];
+      }
+      {
         # ServiceUnreachable needs two of the three nodes to see a probe fail,
         # each service apart: web on n1 fails from one node, web on n2 at the
         # same target from two
