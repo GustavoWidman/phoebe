@@ -113,6 +113,11 @@ let
               ];
             }
             {
+              name = "sweep";
+              machine = "agent";
+              unit = "sweep.service";
+            }
+            {
               name = "batch";
               machine = "agent";
               heartbeat = {
@@ -272,6 +277,20 @@ in
           };
         };
 
+        # over in a moment, so hardly a scrape sees it run
+        systemd.services.sweep = {
+          serviceConfig.Type = "oneshot";
+          script = "true";
+        };
+        systemd.timers.sweep = {
+          wantedBy = [ "timers.target" ];
+          timerConfig = {
+            OnActiveSec = "1s";
+            OnUnitInactiveSec = "10s";
+            AccuracySec = "1s";
+          };
+        };
+
         networking.firewall.allowedTCPPorts = [ 8000 ];
 
         # batch was last healthy in 2001
@@ -397,7 +416,28 @@ in
                     [v["node"] for v in p["views"]] == ["node1", "node2"]
                     for s in fleet["services"] for p in s["probes"]
                 )
-                and all(s["unit"] is None or s["unit"]["state"] == "active" for s in fleet["services"]),
+                and all(
+                    s["unit"] is None or s["unit"]["state"] == ("inactive" if "timer" in s["unit"] else "active")
+                    for s in fleet["services"]
+                ),
+            )
+
+    with subtest("a job on a timer waits between two runs, and loses no time to it"):
+        for node in nodes:
+            streamed(
+                node,
+                lambda fleet: any(
+                    s["name"] == "sweep"
+                    and s["unit"]["state"] == "inactive"
+                    and s["unit"]["timer"]["active"]
+                    and "ran_at" in s["unit"]["timer"]
+                    for s in fleet["services"]
+                ),
+            )
+            node.wait_until_succeeds(
+                "browser curl '/api/trends?range=1h' -f"
+                + " | jq -e '.services[] | select(.name == \"sweep\").up | map(values) | last == 1'",
+                timeout=120,
             )
 
     with subtest("a line logged on the agent reaches both lokis"):
@@ -524,7 +564,7 @@ in
             )
             # the services list by name, then by machine
             listed = [(s["name"], s["machine"]) for s in fleet["services"]]
-            assert listed == [("batch", "agent"), ("demo", "agent"), ("ghost", "agent"), ("ghost", "node1"), ("web", "agent")], listed
+            assert listed == [("batch", "agent"), ("demo", "agent"), ("ghost", "agent"), ("ghost", "node1"), ("sweep", "agent"), ("web", "agent")], listed
             beats = {(s["name"], s["machine"]): s["heartbeat"] for s in fleet["services"] if s["heartbeat"]}
             batch = beats[("batch", "agent")]
             assert batch["state"] == "late" and batch["healthy_at"] == 1000000000000, beats
