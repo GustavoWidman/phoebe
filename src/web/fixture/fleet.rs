@@ -1,5 +1,5 @@
 //! the simulated fleet's registry: the real fleet's machines, services and
-//! probes. derp and norn each run on both oracles, under one name
+//! probes. derp, logrotate and norn each run on both oracles, under one name
 
 use crate::web::wire::{Os, ProbeKind, ServiceId};
 
@@ -96,6 +96,8 @@ pub struct ServiceSpec {
     pub name: &'static str,
     pub machine: &'static str,
     pub unit: Option<&'static str>,
+    /// how often a timer starts its unit, for a job on one
+    pub every_ms: Option<i64>,
     pub probes: &'static [ProbeSpec],
     /// what answering costs it, in milliseconds, past the network
     pub overhead_ms: f64,
@@ -139,11 +141,12 @@ const fn tcp(target: &'static str) -> ProbeSpec {
     }
 }
 
-pub const SERVICES: [ServiceSpec; 19] = [
+pub const SERVICES: [ServiceSpec; 21] = [
     ServiceSpec {
         name: "adguard",
         machine: "oracle-2",
         unit: Some("adguardhome.service"),
+        every_ms: None,
         probes: &[
             http("https://dns.r3dlust.com/dns-query?dns=AAABAAABAAAAAAAAB2V4YW1wbGUDY29tAAABAAE"),
             over_tls(ProbeKind::Tcp, "dns.r3dlust.com:853"),
@@ -155,6 +158,7 @@ pub const SERVICES: [ServiceSpec; 19] = [
         name: "copyparty",
         machine: "oracle-2",
         unit: Some("copyparty.service"),
+        every_ms: None,
         probes: &[http("https://files.r3dlust.com")],
         overhead_ms: 5.0,
         heartbeat: None,
@@ -163,6 +167,7 @@ pub const SERVICES: [ServiceSpec; 19] = [
         name: "derp",
         machine: "oracle-1",
         unit: Some("tailscale-derper.service"),
+        every_ms: None,
         probes: &[http("https://derp-1.r3dlust.com")],
         overhead_ms: 0.3,
         heartbeat: None,
@@ -171,6 +176,7 @@ pub const SERVICES: [ServiceSpec; 19] = [
         name: "derp",
         machine: "oracle-2",
         unit: Some("tailscale-derper.service"),
+        every_ms: None,
         probes: &[http("https://derp.r3dlust.com")],
         overhead_ms: 0.3,
         heartbeat: None,
@@ -179,6 +185,7 @@ pub const SERVICES: [ServiceSpec; 19] = [
         name: "heimdall",
         machine: "oracle-1",
         unit: Some("heimdall.service"),
+        every_ms: None,
         probes: &[http("https://heimdall.r3dlust.com/api/health")],
         overhead_ms: 3.0,
         heartbeat: None,
@@ -187,6 +194,25 @@ pub const SERVICES: [ServiceSpec; 19] = [
         name: "lavalink",
         machine: "oracle-1",
         unit: Some("lavalink.service"),
+        every_ms: None,
+        probes: &[],
+        overhead_ms: 0.0,
+        heartbeat: None,
+    },
+    ServiceSpec {
+        name: "logrotate",
+        machine: "oracle-1",
+        unit: Some("logrotate.service"),
+        every_ms: Some(3_600_000),
+        probes: &[],
+        overhead_ms: 0.0,
+        heartbeat: None,
+    },
+    ServiceSpec {
+        name: "logrotate",
+        machine: "oracle-2",
+        unit: Some("logrotate.service"),
+        every_ms: Some(3_600_000),
         probes: &[],
         overhead_ms: 0.0,
         heartbeat: None,
@@ -195,6 +221,7 @@ pub const SERVICES: [ServiceSpec; 19] = [
         name: "mail",
         machine: "oracle-2",
         unit: Some("postfix.service"),
+        every_ms: None,
         probes: &[
             over_tls(ProbeKind::Smtp, "mail.r3dlust.com:465"),
             over_tls(ProbeKind::Imap, "mail.r3dlust.com:993"),
@@ -207,6 +234,7 @@ pub const SERVICES: [ServiceSpec; 19] = [
         name: "mcsmanager",
         machine: "oracle-2",
         unit: Some("arion-mcsmanager.service"),
+        every_ms: None,
         probes: &[http("https://minecraft.r3dlust.com")],
         overhead_ms: 6.0,
         heartbeat: None,
@@ -215,6 +243,7 @@ pub const SERVICES: [ServiceSpec; 19] = [
         name: "nfs",
         machine: "lab",
         unit: Some("nfs-server.service"),
+        every_ms: None,
         probes: &[tcp("lab.tail4a3ea.ts.net:2049")],
         overhead_ms: 0.2,
         heartbeat: None,
@@ -223,6 +252,7 @@ pub const SERVICES: [ServiceSpec; 19] = [
         name: "niks3",
         machine: "oracle-1",
         unit: Some("niks3.service"),
+        every_ms: None,
         probes: &[http("https://cache.r3dlust.com/nix-cache-info")],
         overhead_ms: 4.0,
         heartbeat: None,
@@ -231,6 +261,7 @@ pub const SERVICES: [ServiceSpec; 19] = [
         name: "norn",
         machine: "oracle-1",
         unit: None,
+        every_ms: None,
         probes: &[],
         overhead_ms: 0.0,
         heartbeat: Some(HeartbeatSpec {
@@ -243,6 +274,7 @@ pub const SERVICES: [ServiceSpec; 19] = [
         name: "norn",
         machine: "oracle-2",
         unit: None,
+        every_ms: None,
         probes: &[],
         overhead_ms: 0.0,
         heartbeat: Some(HeartbeatSpec {
@@ -255,6 +287,7 @@ pub const SERVICES: [ServiceSpec; 19] = [
         name: "portfolio",
         machine: "oracle-2",
         unit: None,
+        every_ms: None,
         probes: &[
             http("https://r3dlust.com"),
             http("https://blog.r3dlust.com"),
@@ -268,6 +301,7 @@ pub const SERVICES: [ServiceSpec; 19] = [
         name: "rocky-bot",
         machine: "oracle-1",
         unit: Some("rocky-bot.service"),
+        every_ms: None,
         probes: &[],
         overhead_ms: 0.0,
         heartbeat: None,
@@ -276,6 +310,7 @@ pub const SERVICES: [ServiceSpec; 19] = [
         name: "rustfs",
         machine: "lab",
         unit: Some("rustfs.service"),
+        every_ms: None,
         probes: &[http("http://lab.tail4a3ea.ts.net:9000/health")],
         overhead_ms: 1.0,
         heartbeat: None,
@@ -284,6 +319,7 @@ pub const SERVICES: [ServiceSpec; 19] = [
         name: "tailscale-proxy",
         machine: "oracle-2",
         unit: None,
+        every_ms: None,
         probes: &[http("https://tailscale.r3dlust.com/key")],
         overhead_ms: 2.0,
         heartbeat: None,
@@ -292,6 +328,7 @@ pub const SERVICES: [ServiceSpec; 19] = [
         name: "taproot",
         machine: "lab",
         unit: Some("taproot.service"),
+        every_ms: None,
         probes: &[http("https://lab.tail4a3ea.ts.net:8317/healthz")],
         overhead_ms: 1.5,
         heartbeat: None,
@@ -300,6 +337,7 @@ pub const SERVICES: [ServiceSpec; 19] = [
         name: "teamspeak6",
         machine: "oracle-1",
         unit: Some("podman-teamspeak6.service"),
+        every_ms: None,
         probes: &[tcp("rockyclan.com:30033")],
         overhead_ms: 0.5,
         heartbeat: None,
@@ -308,6 +346,7 @@ pub const SERVICES: [ServiceSpec; 19] = [
         name: "yt-cipher",
         machine: "oracle-1",
         unit: Some("podman-yt-cipher.service"),
+        every_ms: None,
         probes: &[],
         overhead_ms: 0.0,
         heartbeat: None,

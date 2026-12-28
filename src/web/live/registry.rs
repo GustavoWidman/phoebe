@@ -54,6 +54,13 @@ pub struct ServiceEntry {
     pub heartbeat: Option<HeartbeatEntry>,
 }
 
+/// the timer that starts `unit` if it is a job on one: systemd's default, the
+/// timer of the same name. a launchd job has none
+pub fn timer_of(unit: &str) -> Option<String> {
+    unit.strip_suffix(".service")
+        .map(|name| format!("{name}.timer"))
+}
+
 /// a gauge on the service's machine, holding the unix time the service
 /// last knew itself healthy
 #[derive(Clone, Debug, Deserialize)]

@@ -58,6 +58,7 @@ pub fn typescript() -> String {
         (ServiceId::docs(), ServiceId::decl(&config)),
         (Service::docs(), Service::decl(&config)),
         (UnitStatus::docs(), UnitStatus::decl(&config)),
+        (Timer::docs(), Timer::decl(&config)),
         (UnitState::docs(), UnitState::decl(&config)),
         (Heartbeat::docs(), Heartbeat::decl(&config)),
         (HeartbeatState::docs(), HeartbeatState::decl(&config)),

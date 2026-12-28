@@ -38,6 +38,7 @@ import type {
 	Snapshot,
 	StreamEvent,
 	TimelineEntry,
+	Timer,
 	Trends,
 	UnitStatus,
 	Units,
@@ -187,7 +188,8 @@ const svc = obj<Service>({
 		obj<UnitStatus>({
 			name: str,
 			state: oneOf('active', 'activating', 'inactive', 'failed', 'unknown'),
-			since
+			since,
+			timer: absent(obj<Timer>({ active: bool, ran_at: absent(ms) }))
 		})
 	),
 	probes: list(probe),

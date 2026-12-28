@@ -2,7 +2,7 @@
 //! one place PromQL is written: the rest of the source names a [Named] series and
 //! the labels to narrow it to
 
-use super::registry::{HeartbeatEntry, Registry};
+use super::registry::{HeartbeatEntry, Registry, timer_of};
 
 /// a series and the PromQL behind it. every tick asks for all of
 /// [Named::TICK] at once; [Named::HISTORY] is asked in the background, to
@@ -61,6 +61,13 @@ pub enum Named {
     UnitState,
     /// the last minute each [Named::UnitState] was 0
     UnitLeft,
+    /// 1 while the timer of a registry service's unit will start it again and
+    /// 0 while it is stopped, by machine and the timer's name; unset for a
+    /// unit without one
+    TimerActive,
+    /// the unix time each of [Named::TimerActive] last started its unit, 0 if
+    /// it never did
+    TimerRan,
     /// 1 while a probe succeeds from the node in `prober`
     ProbeOk,
     ProbeSeconds,
@@ -88,8 +95,8 @@ pub enum Named {
     /// the fraction of the window's probe runs, over every node, that
     /// succeeded, by service and machine
     ProbeShare,
-    /// the fraction of the window each registry service's unit was active,
-    /// by machine and name
+    /// the fraction of the window each registry service's unit was active, or
+    /// had not failed while its timer was if it has one, by machine and name
     UnitShare,
     /// the fraction of the window each registry service's heartbeat was on
     /// time, by service and machine; unset while its machine does not answer
@@ -105,7 +112,7 @@ pub enum Named {
 
 impl Named {
     /// what every tick asks, each answered from the last few samples alone
-    pub const TICK: [Self; 27] = [
+    pub const TICK: [Self; 29] = [
         Self::Up,
         Self::BootTime,
         Self::Uname,
@@ -129,6 +136,8 @@ impl Named {
         Self::FailedSince,
         Self::Stores,
         Self::UnitState,
+        Self::TimerActive,
+        Self::TimerRan,
         Self::ProbeOk,
         Self::ProbeSeconds,
         Self::CertExpiry,
@@ -191,7 +200,8 @@ impl Named {
             60 => selector,
             _ => format!("last_over_time({selector}[{KEPT}:1h])"),
         };
-        let units = units(registry);
+        let units = names(registry.units().map(|(_, unit)| unit.to_owned()));
+        let timers = names(registry.units().filter_map(|(_, unit)| timer_of(unit)));
         let probe = "service, machine, prober";
 
         match self {
@@ -282,6 +292,11 @@ impl Named {
             Self::Stores => sel("up", r#"job=~"prometheus|loki|alertmanager|blackbox""#),
             Self::UnitState => unit_state(&sel, &units),
             Self::UnitLeft => last(format!("({}) == 0", unit_state(&sel, &units))),
+            Self::TimerActive => sel(
+                "node_systemd_unit_state",
+                &format!(r#"{timers}, state="active""#),
+            ),
+            Self::TimerRan => sel("node_systemd_timer_last_trigger_seconds", &timers),
             Self::ProbeOk => sel("probe_success", ""),
             Self::ProbeSeconds => sel("probe_duration_seconds", ""),
             Self::ProbeLastOk => last(format!("{} == 1", sel("probe_success", ""))),
@@ -325,14 +340,25 @@ impl Named {
                 "sum by (service, machine) (sum_over_time({0}[{window}s])) / sum by (service, machine) (count_over_time({0}[{window}s]))",
                 sel("probe_success", "")
             ),
-            Self::UnitShare => format!(
-                r#"avg_over_time({}[{window}s]) or 1 - avg_over_time({}[{window}s])"#,
-                sel(
-                    "node_systemd_unit_state",
-                    &format!(r#"{units}, state="active""#)
-                ),
-                sel("phoebe_launchd_job_failed", &units)
-            ),
+            // a job on a timer is active for a moment at a time, too short
+            // for a scrape to see. one series each, by machine and name: a
+            // unit whose type changed has two in the window it did
+            Self::UnitShare => {
+                let share = |state: &str, names: &str| {
+                    let unit = sel(
+                        "node_systemd_unit_state",
+                        &format!(r#"{names}, state="{state}""#),
+                    );
+                    format!("avg by (machine, name) (avg_over_time({unit}[{window}s]))")
+                };
+                format!(
+                    r#"(1 - {}) * label_replace({}, "name", "$1.service", "name", "(.+)[.]timer") or {} or 1 - avg by (machine, name) (avg_over_time({}[{window}s]))"#,
+                    share("failed", &units),
+                    share("active", &timers),
+                    share("active", &units),
+                    sel("phoebe_launchd_job_failed", &units)
+                )
+            }
             Self::ServiceLatency => format!(
                 "quantile by (service, machine) (0.5, {})",
                 Self::Latency.promql(registry, on, window)
@@ -378,12 +404,9 @@ fn typical_seconds(sel: &impl Fn(&str, &str) -> String, window: u64) -> String {
     }
 }
 
-/// `name=~"<every registry unit>"`
-fn units(registry: &Registry) -> String {
-    let names: Vec<String> = registry
-        .units()
-        .map(|(_, unit)| escape_regex(unit))
-        .collect();
+/// `name=~"<every unit of these>"`
+fn names(units: impl Iterator<Item = String>) -> String {
+    let names: Vec<String> = units.map(|unit| escape_regex(&unit)).collect();
     format!("name=~{}", quote(&names.join("|")))
 }
 

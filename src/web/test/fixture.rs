@@ -128,8 +128,13 @@ async fn the_fleet_settles_all_clear() {
                 );
             }
         }
-        if !service["unit"].is_null() {
-            assert_eq!(service["unit"]["state"], "active", "{}", service["name"]);
+        let unit = &service["unit"];
+        if !unit.is_null() {
+            let settled = match unit["timer"]["active"] == true {
+                true => "inactive",
+                false => "active",
+            };
+            assert_eq!(unit["state"], settled, "{}", service["name"]);
         }
     }
     assert_eq!(
@@ -281,6 +286,9 @@ async fn trends_are_every_machine_and_service_on_one_grid() {
     let lavalink = named(&trends["services"], "lavalink");
     assert_eq!(last(lavalink, "up"), Some(0.0));
     assert_eq!(last(named(&trends["services"], "norn"), "up"), Some(1.0));
+    // logrotate's unit is inactive between two runs, which is no time lost
+    let logrotate = named(&trends["services"], "logrotate");
+    assert_eq!(last(logrotate, "up"), Some(1.0));
 }
 
 #[tokio::test]

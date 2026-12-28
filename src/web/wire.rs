@@ -456,6 +456,22 @@ pub struct UnitStatus {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub since: Option<Ms>,
+    /// the systemd timer of its own name, which makes it a job: inactive
+    /// between two runs. absent for a unit without one
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub timer: Option<Timer>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Timer {
+    /// whether it will start its unit again, which a stopped one does not
+    pub active: bool,
+    /// when it last started its unit; absent if it never did
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub ran_at: Option<Ms>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -656,7 +672,8 @@ pub struct ServiceTrend {
     pub machine: Hostname,
     /// the fraction of its probes' runs, over every node, that succeeded;
     /// for a service without probes, the fraction of the time its heartbeat
-    /// was on time, or that its unit was active where it has none
+    /// was on time, or that its unit was active where it has none. a job on a
+    /// timer has a unit that had not failed, and a timer that was active
     pub up: Vec<Option<f64>>,
     /// milliseconds, the median across the nodes that reach it
     pub latency: Vec<Option<f64>>,

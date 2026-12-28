@@ -56,6 +56,7 @@ export type PushView = Read<wire.PushView>;
 export type Service = Read<wire.Service>;
 export type Snapshot = Read<wire.Snapshot>;
 export type StreamEvent = Read<wire.StreamEvent>;
+export type Timer = Read<wire.Timer>;
 export type UnitStatus = Read<wire.UnitStatus>;
 export type Units = Read<wire.Units>;
 export type Vitals = Read<wire.Vitals>;

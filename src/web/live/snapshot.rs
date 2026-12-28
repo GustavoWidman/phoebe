@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use super::{
     prometheus::Sample,
     promql::Named,
-    registry::{MachineEntry, ProbeEntry, Registry, ServiceEntry},
+    registry::{MachineEntry, ProbeEntry, Registry, ServiceEntry, timer_of},
     since::{Held, Told},
 };
 use crate::web::{
@@ -417,6 +417,7 @@ impl Tick<'_> {
                 name: name.to_owned(),
                 state: UnitState::Unknown,
                 since: None,
+                timer: None,
             };
         }
         let on = [("machine", id.machine.0.as_str()), ("name", name)];
@@ -433,6 +434,13 @@ impl Tick<'_> {
             Some("failed") => UnitState::Failed,
             _ => UnitState::Inactive,
         };
+        let timer = self.timer(id, name);
+        // a run that ends between two scrapes is only seen by its timer
+        let ran_at = timer
+            .as_ref()
+            .and_then(|timer| timer.ran_at)
+            .filter(|_| state == UnitState::Inactive)
+            .map(|at| at.0);
         let booted = memory.booted.get(&id.machine).copied();
         let held = Held::next(memory.units.remove(id), current, self.now, |state| {
             let state = state.as_deref().unwrap_or_default();
@@ -442,14 +450,30 @@ impl Tick<'_> {
                     booted.filter(|_| !state.is_empty())
                 })
         })
-        .after(booted);
+        .after(booted)
+        .after(ran_at);
         let since = held.since.map(Ms);
         memory.units.insert(id.clone(), held);
         UnitStatus {
             name: name.to_owned(),
             state,
             since,
+            timer,
         }
+    }
+
+    /// the timer that starts `unit`, if its machine has one loaded
+    fn timer(&self, id: &ServiceId, unit: &str) -> Option<Timer> {
+        let timer = timer_of(unit)?;
+        let on = [("machine", id.machine.0.as_str()), ("name", timer.as_str())];
+        Some(Timer {
+            active: self.answers.value(Named::TimerActive, &on)? == 1.0,
+            ran_at: self
+                .answers
+                .time(Named::TimerRan, &on)
+                .filter(|at| *at > 0)
+                .map(Ms),
+        })
     }
 
     fn probe(&self, memory: &mut Memory, service: &ServiceId, probe: &ProbeEntry) -> Probe {

@@ -212,6 +212,15 @@ export type UnitStatus = {
   state: UnitState;
   /** when it entered `state`; absent while it is not known */
   since?: Ms;
+  /** the systemd timer of its own name, which makes it a job: inactive between two runs. absent for a unit without one */
+  timer?: Timer;
+};
+
+export type Timer = {
+  /** whether it will start its unit again, which a stopped one does not */
+  active: boolean;
+  /** when it last started its unit; absent if it never did */
+  ran_at?: Ms;
 };
 
 export type UnitState = "active" | "activating" | "inactive" | "failed" | "unknown";
@@ -317,7 +326,7 @@ export type MachineTrend = {
 export type ServiceTrend = {
   name: ServiceName;
   machine: Hostname;
-  /** the fraction of its probes' runs, over every node, that succeeded; for a service without probes, the fraction of the time its heartbeat was on time, or that its unit was active where it has none */
+  /** the fraction of its probes' runs, over every node, that succeeded; for a service without probes, the fraction of the time its heartbeat was on time, or that its unit was active where it has none. a job on a timer has a unit that had not failed, and a timer that was active */
   up: Array<number | null>;
   /** milliseconds, the median across the nodes that reach it */
   latency: Array<number | null>;

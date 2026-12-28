@@ -373,6 +373,10 @@ pub fn metric(machine: &MachineSpec, metric: Metric, at: i64) -> Vec<f64> {
 /// the state of a registry service's unit, and since when, while its
 /// machine is up
 pub fn unit(service: &ServiceSpec, booted: i64, at: i64) -> (UnitState, i64) {
+    if let Some(every) = service.every_ms {
+        // each run is over within the second
+        return (UnitState::Inactive, at.div_euclid(every) * every);
+    }
     if service.name != "lavalink" {
         return (UnitState::Active, booted);
     }
