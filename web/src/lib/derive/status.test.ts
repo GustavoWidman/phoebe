@@ -69,6 +69,18 @@ describe('a service', () => {
 		expect(health({ unit: unit('inactive') })).toBe('warn');
 		expect(health({ unit: unit('unknown') })).toBe('unknown');
 	});
+	test('that is a job on a timer is well while it runs and while it waits', () => {
+		const job = (state: string, active = true) =>
+			serviceVerdict(service({ unit: { ...unit(state, 7), timer: { active, ran_at: 7 } } }));
+		expect(job('inactive')).toMatchObject({ health: 'ok', say: 'Waiting for its next run' });
+		expect(job('activating')).toMatchObject({ health: 'ok', say: 'Running' });
+		expect(job('failed').health).toBe('bad');
+		expect(job('inactive', false)).toMatchObject({
+			health: 'warn',
+			title: 'The timer of web is stopped'
+		});
+		expect(health({ unit: unit('activating') })).toBe('warn');
+	});
 	test('counts a node that fails one of two probes as one that cannot reach it', () => {
 		const r = reach(service({ probes: [probe({ lab: true }), probe({ lab: false })] }));
 		expect(r).toEqual({ ok: [], failing: ['lab'], since: 100 });

@@ -45,6 +45,21 @@ test('a service that only sends a heartbeat has a history of it', async ({ page,
 	await expect(main).not.toContainText('Not measured');
 });
 
+test('a job on a timer waits for its next run, and is not down between two', async ({
+	page,
+	fleet
+}) => {
+	const path = '/machines/oracle-1/services/logrotate';
+	await page.goto(path);
+	const main = page.getByRole('main');
+	await expect(main).toContainText('Waiting for its next run');
+	await expect(main).toContainText('Job healthy100%');
+	await expect(main).toContainText(/Timer active\s*Last run 15:00/);
+	await page.goto(`${path}?at=${Math.round(fleet.now / 1000) - 4 * 3600}`);
+	await expect(main).toContainText('Job healthy100%');
+	await expect(main).not.toContainText('of the time not healthy');
+});
+
 test('a notification opens the alert, how it went and the log around it', async ({
 	page,
 	fleet

@@ -98,6 +98,7 @@ export interface Verdict {
 export function evidence(s: Service): { of: string; good: string; bad: string } {
 	if (s.probes.length) return { of: 'Checks passed', good: 'passed', bad: 'of checks failed' };
 	if (s.heartbeat) return { of: 'Heartbeat on time', good: 'on time', bad: 'of the time silent' };
+	if (s.unit?.timer) return { of: 'Job healthy', good: 'healthy', bad: 'of the time not healthy' };
 	return { of: 'Unit running', good: 'running', bad: 'of the time not running' };
 }
 
@@ -110,6 +111,7 @@ export function serviceVerdict(s: Service): Verdict & { title: string } {
 		title: title || `${s.name}: ${say}`
 	});
 	const unit = s.unit?.state;
+	const timer = s.unit?.timer;
 	const since = s.unit?.since ?? null;
 	if (unit === 'failed') return verdict('bad', since, 'Its unit failed', `${s.name} failed`);
 	const r = reach(s);
@@ -124,12 +126,17 @@ export function serviceVerdict(s: Service): Verdict & { title: string } {
 		return verdict('bad', beat.healthy_at, 'Its heartbeat is late', `${s.name} has gone quiet`);
 	if (beat?.state === 'missing')
 		return verdict('bad', beat.healthy_at, 'It sends no heartbeat', `${s.name} has gone quiet`);
-	if (unit === 'activating')
+	if (unit === 'activating' && !timer)
 		return verdict('warn', since, 'Its unit is starting', `${s.name} is starting`);
 	// what every node reaches is up, whatever its unit says
 	if (r) return verdict('ok', unit === 'active' ? since : null, 'Up');
+	// a job is starting for as long as it runs, and inactive until its timer starts it again
+	if (unit === 'activating') return verdict('ok', since, 'Running');
+	if (unit === 'inactive' && timer?.active) return verdict('ok', since, 'Waiting for its next run');
 	if (unit === 'inactive')
-		return verdict('warn', since, 'Its unit is stopped', `${s.name} is stopped`);
+		return timer
+			? verdict('warn', since, 'Its timer is stopped', `The timer of ${s.name} is stopped`)
+			: verdict('warn', since, 'Its unit is stopped', `${s.name} is stopped`);
 	if (unit === 'unknown' || (!unit && beat?.state === 'unknown'))
 		return verdict('unknown', null, 'Its machine does not answer');
 	return verdict('ok', since, 'Up');
