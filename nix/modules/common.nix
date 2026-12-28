@@ -123,8 +123,10 @@ let
         example = "heimdall.service";
         description = ''
           The full name of the systemd unit, or the label of the launchd job,
-          that runs the service. UnitFailed pages when it fails. `null` for a
-          service watched only through its probes.
+          that runs the service. UnitFailed pages when it fails. A systemd
+          unit with a timer of the same name is a job, which the app shows as
+          waiting between two runs. `null` for a service watched only through
+          its probes.
         '';
       };
       probes = mkOption {

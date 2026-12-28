@@ -38,13 +38,14 @@ tunnel. that's also why it refuses an address that isn't loopback, and a
 request that calls it by any other name.
 
 the simulated fleet is the real one, with the same six machines, its services
-and their probes. derp runs on both oracles, and so does norn, the dns sync
-job, whose heartbeats stay fresh. its clock starts at 15:42 on 2026-11-25 with
-lavalink failed on oracle-1 (a page), derp's certificate about to expire
-(info), a full disk on oracle-2 resolved two hours earlier, lab unable to
-reach r3dlust.com while every other node can, and both desktops resting. over
-the next 18 minutes lab's route comes back, lavalink is restarted, derp renews
-its certificate and the laptop wakes. from 16:00 on it's all clear.
+and their probes. derp runs on both oracles, and so do logrotate, which a
+timer starts every hour, and norn, the dns sync job, whose heartbeats stay
+fresh. its clock starts at 15:42 on 2026-11-25 with lavalink failed on
+oracle-1 (a page), derp's certificate about to expire (info), a full disk on
+oracle-2 resolved two hours earlier, lab unable to reach r3dlust.com while
+every other node can, and both desktops resting. over the next 18 minutes
+lab's route comes back, lavalink is restarted, derp renews its certificate and
+the laptop wakes. from 16:00 on it's all clear.
 
 every answer is a function of the moment alone, so a moment looks the same
 however the clock got there. `--speed` sets how fast the clock runs (`0` holds
@@ -105,7 +106,8 @@ of its own does nothing but run. it checks that each node signs a browser in
 on its tailnet address and the agent is refused, and reads every route as that
 browser over the socket. it checks that both prometheus scrape all three
 machines, that each app streams every machine up and every probe from both
-nodes, that a line logged on the agent reaches both lokis, that lines logged
+nodes, that a job on a timer waits between two runs with nothing lost in its
+history, that a line logged on the agent reaches both lokis, that lines logged
 while one loki is stopped reach it once it starts again, that a failed unit
 fires in both apps seen by both nodes and pushes exactly once, signed and
 encrypted, that both apps' timelines show who pushed it, that stopping a
