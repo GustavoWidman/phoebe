@@ -171,7 +171,13 @@
 						['Machine', service.machine, machineHref],
 						unit && ['Unit', unit.name],
 						unit && ['State', unit.state],
-						unit?.since != null && ['Since', when(unit.since, clock.minute)],
+						unit?.timer != null && ['Timer', unit.timer.active ? 'active' : 'stopped'],
+						unit?.timer?.ran_at != null && ['Last run', when(unit.timer.ran_at, clock.minute)],
+						unit?.since != null &&
+							!(unit.timer && unit.state === 'inactive') && [
+								'Since',
+								when(unit.since, clock.minute)
+							],
 						beat && ['Heartbeat', `${beat.state}, due every ${dur(beat.within_ms)}`],
 						beat?.healthy_at != null && ['Last heard', when(beat.healthy_at, clock.minute)]
 					]}
