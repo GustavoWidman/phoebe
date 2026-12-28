@@ -526,6 +526,36 @@
           "heartbeat": null
         },
         {
+          "name": "logrotate",
+          "machine": "oracle-1",
+          "unit": {
+            "name": "logrotate.service",
+            "state": "inactive",
+            "since": 1795629600000,
+            "timer": {
+              "active": true,
+              "ran_at": 1795629600000
+            }
+          },
+          "probes": [],
+          "heartbeat": null
+        },
+        {
+          "name": "logrotate",
+          "machine": "oracle-2",
+          "unit": {
+            "name": "logrotate.service",
+            "state": "inactive",
+            "since": 1795629600000,
+            "timer": {
+              "active": true,
+              "ran_at": 1795629600000
+            }
+          },
+          "probes": [],
+          "heartbeat": null
+        },
+        {
           "name": "mail",
           "machine": "oracle-2",
           "unit": {
@@ -2105,6 +2135,13 @@
       {
         "name": "lavalink.service",
         "state": "unknown"
+      },
+      {
+        "name": "backup.service",
+        "state": "inactive",
+        "timer": {
+          "active": false
+        }
       }
     ],
     "heartbeats": [

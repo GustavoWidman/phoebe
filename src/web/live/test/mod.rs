@@ -12,6 +12,7 @@ mod record;
 mod registry;
 mod since;
 mod store;
+mod timer;
 mod trends;
 mod volume;
 

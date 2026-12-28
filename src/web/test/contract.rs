@@ -121,6 +121,7 @@ fn other() -> Other {
         name: name.into(),
         state,
         since,
+        timer: None,
     };
     Other {
         machines: vec![Machine {
@@ -136,6 +137,13 @@ fn other() -> Other {
             unit("heimdall.service", UnitState::Activating, Some(at(-4_000))),
             unit("nfs-server.service", UnitState::Inactive, Some(at(-90_000))),
             unit("lavalink.service", UnitState::Unknown, None),
+            UnitStatus {
+                timer: Some(Timer {
+                    active: false,
+                    ran_at: None,
+                }),
+                ..unit("backup.service", UnitState::Inactive, None)
+            },
         ],
         heartbeats: [
             (HeartbeatState::Late, Some(at(-5_400_000))),

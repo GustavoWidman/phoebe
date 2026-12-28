@@ -75,7 +75,7 @@ test('what ends while the fleet is open leaves by itself', async ({ page, fleet 
 	await expect(page.getByRole('heading', { level: 1 })).toHaveText('Everything is up', {
 		timeout: 20_000
 	});
-	await expect(page.getByText('5 machines and 19 services')).toBeVisible();
+	await expect(page.getByText('5 machines and 21 services')).toBeVisible();
 	await expect(page).toHaveTitle('phoebe');
 	await expect(page.locator('[data-machine="laptop-mac"]')).toHaveAttribute('data-kind', 'up');
 });

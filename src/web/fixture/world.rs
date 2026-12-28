@@ -158,12 +158,17 @@ fn service(spec: &ServiceSpec, at: i64) -> Service {
                 name: name.into(),
                 state,
                 since: Some(Ms(since)),
+                timer: spec.every_ms.map(|_| Timer {
+                    active: true,
+                    ran_at: Some(Ms(since)),
+                }),
             }
         }
         Presence::Away { .. } => UnitStatus {
             name: name.into(),
             state: UnitState::Unknown,
             since: None,
+            timer: None,
         },
     });
     let probes = spec
@@ -404,7 +409,11 @@ pub fn trends(grid: &Grid) -> Trends {
                 // every heartbeat of the story is on time
                 ([], Presence::Up { .. }) if spec.heartbeat.is_some() => one(true),
                 ([], Presence::Up { booted, .. }) => {
-                    one(story::unit(spec, booted, at).0 == UnitState::Active)
+                    let (state, _) = story::unit(spec, booted, at);
+                    one(match spec.every_ms {
+                        Some(_) => state != UnitState::Failed,
+                        None => state == UnitState::Active,
+                    })
                 }
                 (probes, _) => {
                     let runs = probes
