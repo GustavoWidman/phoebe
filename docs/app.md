@@ -135,7 +135,9 @@ known it stays put for as long as the state does.
   are one entry, which on a mac makes every apfs volume of a container `/`.
 - **units** come from the systemd collector on nixos and the launchd reporter
   on darwin, read as the same states. a failed unit fails from when its
-  `UnitFailed` went pending.
+  `UnitFailed` went pending. a unit with a systemd timer of its own name is a
+  job: inactive is how it waits for its next run, since the timer last started
+  it, and it only counts as stopped once the timer is.
 - **probes** are one view per node, from `probe_success` and
   `probe_duration_seconds` labelled with the node that ran them.
 - **heartbeats** are fresh, late (behind by more than `within`), missing (the
@@ -164,11 +166,12 @@ every PromQL phoebe sends lives in one table, `src/web/live/promql.rs`:
 | temperature | the hottest sensor that reads between 0 and 125 °C |
 | rx, tx | `node_network_*_bytes_total` of the machine's own interfaces, no tunnels or bridges |
 | units | `node_systemd_unit_state` and `phoebe_launchd_job_failed`, `ALERTS_FOR_STATE{alertname="UnitFailed"}` |
+| timers | `node_systemd_unit_state{state="active"}` and `node_systemd_timer_last_trigger_seconds` of each unit's `.timer` |
 | stores | `up{job=~"prometheus\|loki\|alertmanager\|blackbox"}` |
 | probes | `probe_success`, `probe_duration_seconds`, `probe_ssl_earliest_cert_expiry` |
 | heartbeats | each heartbeat's gauge on its machine, labelled with its service |
 | latency | the slowest probe of a service from each node, in ms, each probe's the median of the step, unless one failed for half of it |
-| trends | the measures above over each step, and `avg_over_time` of `up`, of `probe_success` over every node and of each unit's active state |
+| trends | the measures above over each step, and `avg_over_time` of `up`, of `probe_success` over every node and of each unit's active state, or for a job on a timer the share it had not failed while its timer was active |
 | alerts | `ALERTS`, `ALERTS{alertstate="firing"}` and its `max_over_time` |
 
 a service's series are the ones labelled with both its name and its machine,

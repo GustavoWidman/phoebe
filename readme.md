@@ -179,7 +179,9 @@ services.phoebe = {
   each its own service with its own alerts. `probes` take `http` (a URL that
   answers 2xx), `tcp`, `smtp` and `imap` (a `host:port`, with `tls = true` for
   the ports that start with TLS), and `dns` (a server, plus the `query` it
-  should answer).
+  should answer). a systemd `unit` with a timer of the same name is a job: it
+  can sit there inactive until its next run and nobody worries, unless the run
+  failed or the timer stopped.
 - **`heartbeat`** is for a job that serves nothing and whose unit never fails, a
   timer's oneshot that exits 0 whatever happened, say. it names a gauge that
   holds the unix time the job last knew itself healthy, and `within`, how many
