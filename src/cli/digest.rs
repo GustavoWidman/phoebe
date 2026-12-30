@@ -9,7 +9,7 @@ use serde::Serialize;
 
 use super::{
     Common, count, cut,
-    lines::{Filters, Found, find, letter, one_unit, records, source_of, wrote},
+    lines::{Filters, letter, one_unit, records, source_of, wrote},
     suggest::Suggested,
     table,
     template::Template,
@@ -18,7 +18,7 @@ use super::{
 };
 use crate::web::{
     query::{Order, Refusal},
-    source::Source,
+    source::{Found, Source},
     wire::{Hostname, Level, LogLine, Ms},
 };
 
@@ -137,14 +137,8 @@ pub async fn within(
     let earlier = Ms(from.0 - (to.0 - from.0));
 
     let read = |from, to| {
-        find(
-            source,
-            &query,
-            (Some(from), to),
-            Order::Newest,
-            most,
-            PATIENCE,
-        )
+        let time = (Some(from), to);
+        source.find(&query, time, Order::Newest, most, PATIENCE)
     };
     let (now, before) = tokio::join!(read(from, until), read(earlier, Some(from)));
     let now = now?;
