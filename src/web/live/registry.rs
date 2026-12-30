@@ -155,12 +155,6 @@ impl Registry {
                 );
             }
         }
-        if !registry.nodes.contains(&registry.machine) {
-            bail!(
-                "{} is not a node, so it has no stores to read",
-                registry.machine
-            );
-        }
         Ok(registry)
     }
 

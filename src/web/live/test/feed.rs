@@ -70,7 +70,7 @@ impl Loki {
                 tokio::spawn(loki.clone().serve(stream));
             }
         });
-        Live::new(registry)
+        Live::new(registry, me)
     }
 
     fn write(&self, ns: i64, line: &str) {

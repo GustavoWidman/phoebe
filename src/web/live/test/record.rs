@@ -29,7 +29,8 @@ async fn record() {
     let fleet = std::env::var("PHOEBE_RECORD").expect("PHOEBE_RECORD names a registry");
     let registry = Registry::load(Path::new(&fleet)).unwrap();
     write("fleet.json", &std::fs::read_to_string(&fleet).unwrap());
-    let live = Live::new(registry);
+    let node = registry.machine.clone();
+    let live = Live::new(registry, node);
     let registry = &live.registry;
     let now = now();
     let day = Recorded::DAY;

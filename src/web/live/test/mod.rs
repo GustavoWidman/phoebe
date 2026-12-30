@@ -111,6 +111,7 @@ impl Recorded {
     ) -> Snapshot {
         let tick = Tick {
             registry,
+            node: &registry.machine,
             now,
             answers,
             history: &self.history(),

@@ -206,7 +206,7 @@ async fn slow_to_recall() -> std::sync::Arc<Live> {
             });
         }
     });
-    Live::new(registry)
+    Live::new(registry, me)
 }
 
 #[tokio::test]

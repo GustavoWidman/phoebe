@@ -60,7 +60,7 @@ async fn live(lines: &Lines) -> (Arc<Live>, Arc<Mutex<Vec<i64>>>) {
     registry.machines.get_mut(&me).unwrap().address = "127.0.0.1".into();
     let app = Router::new().route("/loki/api/v1/query_range", get(answer));
     tokio::spawn(async move { axum::serve(listener, app).await });
-    (Live::new(registry), asked)
+    (Live::new(registry, me), asked)
 }
 
 fn over(range: Range, lines: LogQuery) -> LogVolumeQuery {

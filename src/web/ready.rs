@@ -12,7 +12,7 @@ use tokio::{
     time::{MissedTickBehavior, interval, timeout},
 };
 
-use super::{live::registry::Registry, tailnet::Tailnet};
+use super::{live::registry::Registry, tailnet::Tailnet, wire::Hostname};
 
 /// how often the node is probed, and how many probes in a row change its
 /// readiness
@@ -117,7 +117,7 @@ where
     }
 }
 
-/// this node's stores, by where each says it is ready
+/// a node's stores, by where each says it is ready
 #[derive(Clone, Debug)]
 pub struct Stores {
     client: reqwest::Client,
@@ -125,18 +125,17 @@ pub struct Stores {
 }
 
 impl Stores {
-    pub fn of(registry: &Registry) -> Self {
-        let me = &registry.machine;
+    pub fn of(registry: &Registry, node: &Hostname) -> Self {
         let ports = registry.ports;
         Self::at(vec![
             (
                 "prometheus",
-                format!("{}/-/ready", registry.url(me, ports.prometheus)),
+                format!("{}/-/ready", registry.url(node, ports.prometheus)),
             ),
-            ("loki", format!("{}/ready", registry.url(me, ports.loki))),
+            ("loki", format!("{}/ready", registry.url(node, ports.loki))),
             (
                 "alertmanager",
-                format!("{}/-/ready", registry.url(me, ports.alertmanager)),
+                format!("{}/-/ready", registry.url(node, ports.alertmanager)),
             ),
         ])
     }

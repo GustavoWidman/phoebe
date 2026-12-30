@@ -33,6 +33,7 @@ use crate::web::{
     tailnet::Tailnet,
     tls::{Certificate, TlsListener},
     whois::{CAPABILITY, Whois},
+    wire::Hostname,
 };
 
 /// Observability for a Nix fleet: every machine and service, their
@@ -237,6 +238,20 @@ async fn simulate(args: WebArgs) -> Result<()> {
     .await
 }
 
+/// the registry at `path`, and the machine it was written on, which has to be
+/// a node: the app is served from its stores
+fn own_node(path: &Path) -> Result<(Registry, Hostname)> {
+    let registry = Registry::load(path)?;
+    let machine = registry.machine.clone();
+    match registry.nodes.contains(&machine) {
+        true => Ok((registry, machine)),
+        false => Err(eyre!(
+            "{machine} is not a node, so it has no stores to read"
+        ))
+        .wrap_err_with(|| format!("in {}", path.display())),
+    }
+}
+
 /// serves the real fleet on a loopback address, to anyone on this machine,
 /// until SIGTERM or SIGINT
 async fn look(args: WebArgs) -> Result<()> {
@@ -245,7 +260,8 @@ async fn look(args: WebArgs) -> Result<()> {
         .ok_or_else(|| eyre!("--local says where to serve"))?;
     // before the stores are asked, so that a taken port shows at once
     let listener = bind_tcp(address).await?;
-    let live = Live::new(Registry::load(&args.fleet)?);
+    let (registry, node) = own_node(&args.fleet)?;
+    let live = Live::new(registry, node);
     live.run().await;
     let router = site::router(
         Source::Live(live),
@@ -292,9 +308,9 @@ async fn serve(args: WebArgs) -> Result<()> {
         }
         _ => None,
     };
-    let registry = Registry::load(&args.fleet)?;
-    let stores = Stores::of(&registry);
-    let live = Live::new(registry);
+    let (registry, node) = own_node(&args.fleet)?;
+    let stores = Stores::of(&registry, &node);
+    let live = Live::new(registry, node);
     live.run().await;
     let site = site::router(
         Source::Live(live),
@@ -464,7 +480,7 @@ async fn until(
 mod test {
     use clap::Parser;
 
-    use super::{Cli, Command};
+    use super::{Cli, Command, own_node};
 
     fn parse(flags: &str) -> Result<super::WebArgs, String> {
         let args = ["phoebe", "web"].into_iter().chain(flags.split(' '));
@@ -479,6 +495,26 @@ mod test {
         let args = parse("--local 127.0.0.1:7982").unwrap();
         assert_eq!(args.local.unwrap().port(), 7982);
         assert!(parse("--local [::1]:7982 --fleet fleet.json --web-dir web").is_ok());
+    }
+
+    #[test]
+    fn only_a_node_serves_its_stores() {
+        let fleet = tempfile::NamedTempFile::new().unwrap();
+        let written_on = |machine: &str| {
+            let node = r#"{"os": "nixos", "alwaysOn": true, "address": "100.64.0.1"}"#;
+            let ports = r#"{"prometheus": 9090, "loki": 3100, "alertmanager": 9093}"#;
+            let registry = format!(
+                r#"{{"machine": "{machine}", "nodes": ["lab"], "machines": {{"lab": {node}, "laptop": {node}}}, "services": [], "ports": {ports}}}"#
+            );
+            std::fs::write(fleet.path(), registry).unwrap();
+            own_node(fleet.path())
+        };
+        assert_eq!(written_on("lab").unwrap().1.0, "lab");
+        let refusal = format!("{:#}", written_on("laptop").unwrap_err());
+        assert!(
+            refusal.ends_with("laptop is not a node, so it has no stores to read"),
+            "{refusal}"
+        );
     }
 
     #[test]

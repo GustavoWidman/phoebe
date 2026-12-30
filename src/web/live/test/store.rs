@@ -25,7 +25,9 @@ fn page(query: &str) -> LogPageQuery {
 
 fn live() -> std::sync::Arc<Live> {
     let fleet = std::env::var("PHOEBE_STORE").expect("PHOEBE_STORE names a registry");
-    Live::new(Registry::load(Path::new(&fleet)).unwrap())
+    let registry = Registry::load(Path::new(&fleet)).unwrap();
+    let node = registry.machine.clone();
+    Live::new(registry, node)
 }
 
 #[tokio::test]
