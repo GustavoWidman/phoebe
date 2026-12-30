@@ -3,6 +3,7 @@ mod web;
 
 use std::{
     future::Future,
+    io::Write,
     net::SocketAddr,
     os::unix::fs::{FileTypeExt, PermissionsExt},
     path::{Path, PathBuf},
@@ -54,7 +55,7 @@ enum Command {
     Web(Box<WebArgs>),
 
     #[command(flatten)]
-    Ask(cli::Command),
+    Ask(Box<cli::Command>),
 }
 
 #[derive(Args, Debug)]
@@ -213,17 +214,21 @@ fn loopback(address: &str) -> Result<SocketAddr, String> {
 #[tokio::main]
 async fn main() -> Result<ExitCode> {
     let command = Cli::parse().command;
-    let told = match command {
-        Command::Web(_) => "info",
-        // its stdout is the answer, and its stderr what is wrong with it
-        Command::Ask(_) => "warn",
-    };
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or(told)).init();
+    let logger =
+        |told| env_logger::Builder::from_env(env_logger::Env::default().default_filter_or(told));
+    match command {
+        Command::Web(_) => logger("info").init(),
+        // its stdout is the answer, and its stderr what is wrong with it, a
+        // tail that is not open among that
+        Command::Ask(_) => logger("warn,phoebe::web::live::feed::tail=debug")
+            .format(|out, record| writeln!(out, "phoebe: {}", record.args()))
+            .init(),
+    }
     match command {
         Command::Web(args) if args.fixture => simulate(*args).await?,
         Command::Web(args) if args.local.is_some() => look(*args).await?,
         Command::Web(args) => serve(*args).await?,
-        Command::Ask(command) => return Ok(cli::run(command).await),
+        Command::Ask(command) => return Ok(cli::run(&command).await),
     }
     Ok(ExitCode::SUCCESS)
 }

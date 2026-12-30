@@ -1,7 +1,7 @@
 //! what a command is asked about: a machine, what one name writes on it, or
 //! that name on every machine it is on
 
-use std::fmt;
+use std::{collections::BTreeSet, fmt};
 
 use crate::web::{
     live::{
@@ -65,7 +65,24 @@ impl What {
                 false => Name::Service(services),
             }
         });
+        // a service that a single machine runs says which
+        let machine = machine.or_else(|| match &name {
+            Some(Name::Service(services)) if services.len() == 1 => {
+                Some(services[0].machine.clone())
+            }
+            _ => None,
+        });
         Ok(Self { machine, name })
+    }
+
+    /// the machines asked about, none for all of them
+    pub fn machines(&self) -> impl Iterator<Item = &Hostname> {
+        let services = match &self.name {
+            Some(Name::Service(services)) if self.machine.is_none() => services.as_slice(),
+            _ => &[],
+        };
+        let running = services.iter().map(|id| &id.machine);
+        self.machine.iter().chain(running)
     }
 
     /// the units its name stands for, none without a name
@@ -96,13 +113,8 @@ impl What {
 
     /// whether the lines of `source` are among its own
     pub fn holds(&self, source: &LogSource, units: &[String]) -> bool {
-        let on = match (&self.machine, &self.name) {
-            (Some(machine), _) => *machine == source.machine,
-            (None, Some(Name::Service(services))) => {
-                services.iter().any(|id| id.machine == source.machine)
-            }
-            (None, _) => true,
-        };
+        let mut machines = self.machines().peekable();
+        let on = machines.peek().is_none() || machines.any(|name| *name == source.machine);
         on && (self.name.is_none() || units.iter().any(|unit| writes_as(unit, &source.unit)))
     }
 
@@ -119,10 +131,13 @@ impl What {
         }
         let on = self.machine.as_ref();
         let services = registry.services.keys();
-        let elsewhere: Vec<&str> = services
-            .clone()
-            .filter(|id| id.name.0 == *name)
+        let running = services.clone().filter(|id| id.name.0 == *name);
+        let writing = sources
+            .iter()
+            .filter(|source| units.iter().any(|unit| writes_as(unit, &source.unit)));
+        let elsewhere: BTreeSet<&str> = running
             .map(|id| id.machine.0.as_str())
+            .chain(writing.map(|source| source.machine.0.as_str()))
             .collect();
         let written = sources
             .iter()
@@ -134,10 +149,13 @@ impl What {
         Err(Refusal::Missing(format!(
             "no unit {name:?} wrote in the last 24 h{}{}",
             on.map(|on| format!(" on {on}")).unwrap_or_default(),
-            match (elsewhere.as_slice(), close.as_slice()) {
-                ([], []) => String::new(),
-                ([], close) => format!("; close to it: {}", close.join(", ")),
-                (machines, _) => format!("; {name} runs on {}", machines.join(", ")),
+            match elsewhere.is_empty() {
+                true if close.is_empty() => String::new(),
+                true => format!("; close to it: {}", close.join(", ")),
+                false => {
+                    let machines: Vec<&str> = elsewhere.into_iter().collect();
+                    format!("; it is on {}", machines.join(", "))
+                }
             }
         )))
     }
