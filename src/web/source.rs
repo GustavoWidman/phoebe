@@ -1,7 +1,7 @@
 //! where the site's fleet comes from: every route asks the source, so the
 //! real fleet and a simulated one answer through the same site
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use futures_util::{StreamExt, stream::BoxStream};
 
@@ -10,14 +10,38 @@ use super::{
     fixture::Fixture,
     live::{Live, registry::Registry},
     query::{
-        AlertsQuery, LatencyQuery, LogAroundQuery, LogPageQuery, LogTailQuery, LogVolumeQuery,
-        Refusal, Window,
+        AlertsQuery, LatencyQuery, LogAroundQuery, LogPageQuery, LogQuery, LogTailQuery,
+        LogVolumeQuery, Order, Refusal, Window,
     },
     wire::{
-        Alert, AlertDetail, AlertId, Hostname, Latency, LogContext, LogEvent, LogPage, LogSource,
-        LogVolume, Ms, Snapshot, Trends,
+        Alert, AlertDetail, AlertId, Hostname, Latency, LogContext, LogEvent, LogLine, LogPage,
+        LogSource, LogVolume, Ms, Snapshot, Trends,
     },
 };
+
+/// the lines of some time that come first, looking from one of its ends
+pub struct Found {
+    /// in the order they were come by
+    pub lines: Vec<LogLine>,
+    /// no line is missing from where it began to here
+    pub reached: Ms,
+    /// whether there may be more past there
+    pub more: bool,
+    /// why it stopped there, when that was not for having found enough
+    pub stopped: Option<String>,
+}
+
+impl Found {
+    /// the first `most` of `lines`, and that there are more if any is left out
+    pub(super) fn cut_at(mut self, most: usize) -> Self {
+        if self.lines.len() > most {
+            self.lines.truncate(most);
+            self.reached = self.lines.last().map_or(self.reached, |line| line.at);
+            self.more = true;
+        }
+        self
+    }
+}
 
 #[derive(Clone)]
 pub enum Source {
@@ -83,6 +107,34 @@ impl Source {
         match self {
             Self::Fixture(fixture) => fixture.logs(query),
             Self::Live(live) => live.logs(query).await,
+        }
+    }
+
+    /// the first `most` lines `query` wants in `[from, to)`, from the end
+    /// `order` says, as far as `patience` allows. unlike a page it can hold a
+    /// whole day
+    pub async fn find(
+        &self,
+        query: &LogQuery,
+        (from, to): (Option<Ms>, Option<Ms>),
+        order: Order,
+        most: usize,
+        patience: Duration,
+    ) -> Result<Found, Refusal> {
+        if most == 0 {
+            return Ok(Found {
+                lines: Vec::new(),
+                reached: match order {
+                    Order::Newest => to.unwrap_or_else(|| self.now()),
+                    Order::Oldest => from.unwrap_or(Ms(0)),
+                },
+                more: true,
+                stopped: None,
+            });
+        }
+        match self {
+            Self::Fixture(fixture) => fixture.find(query, (from, to), order, most),
+            Self::Live(live) => live.find(query, (from, to), order, most, patience).await,
         }
     }
 

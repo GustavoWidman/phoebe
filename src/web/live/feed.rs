@@ -18,6 +18,7 @@ use super::{
 };
 use crate::web::{
     query::{LineId, LogAroundQuery, LogPageQuery, LogQuery, Order, Pattern, Pick, Refusal},
+    source::Found,
     wire::{Hostname, Level, LogContext, LogLine, LogPage, LogSource, Ms},
 };
 
@@ -29,6 +30,9 @@ const HISTORY: i64 = 30 * DAY;
 /// how long a page looks for lines before it answers with what it has
 const PATIENCE: Duration = Duration::from_millis(1_500);
 const WIDEST: i64 = 7 * DAY;
+/// what a look that takes many answers begins with: the fleet writes about two
+/// thousand lines in it
+const FIRST_OF_MANY: i64 = 5 * 60_000 * MS;
 /// a time this short that Loki cannot answer for is not worth splitting
 const NARROWEST: i64 = 60_000 * MS;
 pub const SOURCES_EVERY: Duration = Duration::from_secs(300);
@@ -190,32 +194,56 @@ struct Look {
     lines: Vec<(i64, LogLine)>,
     /// every line up to here was looked at
     reached: i64,
+    /// why it stopped with neither enough lines nor the time looked through
+    stopped: Option<String>,
 }
 
-/// walks until it has more than `limit` lines, the time is over or the
-/// patience is
-async fn look(mut walk: Walk<'_>, plan: &Plan, limit: usize) -> Result<Look, Failure> {
+/// walks until it has more than `limit` lines, the time is over or `patience`
+/// is
+async fn look(
+    mut walk: Walk<'_>,
+    plan: &Plan,
+    limit: usize,
+    patience: Duration,
+) -> Result<Look, Failure> {
     let begun = Instant::now();
     let from = walk.reached();
     let mut lines = Vec::new();
+    let mut stopped = None;
+    // an answer with as many lines as it may have ends the rest of Loki's
+    // search halfway, which Loki logs an error for now and then. one is no
+    // matter, but a look that takes many answers has none of them that full
+    let bulk = enough_for(limit + 1) > MOST;
+    if bulk {
+        walk.window = FIRST_OF_MANY;
+    }
+    // when it last got on
+    let mut since = begun;
     while !walk.done() && lines.len() <= limit {
         let at = walk.reached();
         let spent = begun.elapsed();
-        let left = PATIENCE.saturating_sub(spent);
+        let left = patience.saturating_sub(spent);
         let wait = match at == from {
             // with nothing yet, each shorter window gets as long as all those
             // before it had, up to what one answer may take
             true => spent.max(PATIENCE).min(LOCAL.saturating_sub(spent)),
-            false if left.is_zero() => break,
+            false if left.is_zero() => {
+                stopped = Some(format!("{} s were over", patience.as_secs_f32()));
+                break;
+            }
             // with something to show already, no wait outlasts the patience
             // by much
-            false => left + PATIENCE / 3,
+            false => left.min(since.elapsed().max(PATIENCE)) + PATIENCE / 3,
         };
         if wait.is_zero() {
             return Err(Failure::Slow(format!("nothing in {LOCAL:?}")));
         }
         let asked = Instant::now();
-        match walk.step(enough_for(limit + 1 - lines.len()), wait).await {
+        let most = match bulk {
+            true => MOST,
+            false => enough_for(limit + 1 - lines.len()),
+        };
+        match walk.step(most, wait).await {
             Ok(entries) => {
                 lines.extend(entries.iter().filter_map(|entry| {
                     let line = entry.log_line()?;
@@ -223,16 +251,22 @@ async fn look(mut walk: Walk<'_>, plan: &Plan, limit: usize) -> Result<Look, Fai
                 }));
                 let searched = walk.reached().abs_diff(at);
                 if searched > 0 {
+                    since = Instant::now();
                     // no more than this window's pace leaves time for
                     let took = asked.elapsed().as_nanos().max(1) as f64;
-                    let left = PATIENCE.saturating_sub(begun.elapsed()).as_nanos() as f64;
+                    let left = patience.saturating_sub(begun.elapsed()).as_nanos() as f64;
                     let affordable = (searched as f64 / took * left * 0.8) as i64;
                     walk.window = walk.window.min(affordable.max(HOUR));
+                    if bulk && !entries.is_empty() {
+                        let half_full = searched as f64 / entries.len() as f64 * (MOST / 2) as f64;
+                        walk.window = walk.window.min((half_full as i64).max(1_000 * MS));
+                    }
                 }
             }
             Err(failure) if at == from => return Err(failure),
             Err(failure) => {
                 log::warn!("a page of logs stops short: {failure}");
+                stopped = Some(failure.to_string());
                 break;
             }
         }
@@ -240,6 +274,7 @@ async fn look(mut walk: Walk<'_>, plan: &Plan, limit: usize) -> Result<Look, Fai
     Ok(Look {
         lines,
         reached: walk.reached(),
+        stopped,
     })
 }
 
@@ -248,7 +283,9 @@ async fn look(mut walk: Walk<'_>, plan: &Plan, limit: usize) -> Result<Look, Fai
 /// order Loki gives the lines of a moment in; a moment with more lines than
 /// `limit` is a page of its own
 fn page(look: Look, floor: i64, limit: usize) -> LogPage {
-    let Look { mut lines, reached } = look;
+    let Look {
+        mut lines, reached, ..
+    } = look;
     let (cut, before) = match lines.get(limit).map(|(ns, _)| *ns) {
         Some(over) => {
             let whole = lines.partition_point(|(ns, _)| *ns > over);
@@ -269,7 +306,9 @@ fn page(look: Look, floor: i64, limit: usize) -> LogPage {
 
 /// the first `limit` lines a look ahead holds, newest first
 fn page_ahead(look: Look, limit: usize) -> LogPage {
-    let Look { mut lines, reached } = look;
+    let Look {
+        mut lines, reached, ..
+    } = look;
     let more = lines.len() > limit;
     lines.truncate(limit);
     let last = lines.last().filter(|_| more).map(|(ns, _)| *ns);
@@ -284,6 +323,12 @@ fn page_ahead(look: Look, limit: usize) -> LogPage {
 /// for clocks that run ahead
 fn upto() -> i64 {
     now() * MS + 60_000 * MS
+}
+
+/// what there is to read of a time, epoch nanoseconds
+fn reach(from: Option<Ms>, to: Option<Ms>) -> (i64, i64) {
+    let floor = (now() * MS - HISTORY).max(from.map_or(0, |from| from.0 * MS));
+    (floor, to.map_or_else(upto, |to| (to.0 * MS).min(upto())))
 }
 
 impl Live {
@@ -311,11 +356,11 @@ impl Live {
     pub async fn logs(&self, query: &LogPageQuery) -> Result<LogPage, Refusal> {
         let plan = self.plan(&query.lines).await?;
         let limit = query.limit.clamp(1, LogPageQuery::MAX_LIMIT);
-        let floor = (now() * MS - HISTORY).max(query.from.map_or(0, |from| from.0 * MS));
-        let mut end = query.to.map_or_else(upto, |to| (to.0 * MS).min(upto()));
+        let (floor, mut end) = reach(query.from, query.to);
         if query.order == Order::Oldest {
             let ahead = Walk::new(&self.loki, &plan, Direction::Forward, floor, end);
-            return Ok(page_ahead(look(ahead, &plan, limit).await?, limit));
+            let ahead = look(ahead, &plan, limit, PATIENCE).await?;
+            return Ok(page_ahead(ahead, limit));
         }
         if let Some(before) = &query.before {
             let before: i64 = before
@@ -324,7 +369,33 @@ impl Live {
             end = end.min(before);
         }
         let back = Walk::new(&self.loki, &plan, Direction::Backward, floor, end);
-        Ok(page(look(back, &plan, limit).await?, floor, limit))
+        let back = look(back, &plan, limit, PATIENCE).await?;
+        Ok(page(back, floor, limit))
+    }
+
+    pub async fn find(
+        &self,
+        query: &LogQuery,
+        (from, to): (Option<Ms>, Option<Ms>),
+        order: Order,
+        most: usize,
+        patience: Duration,
+    ) -> Result<Found, Refusal> {
+        let plan = self.plan(query).await?;
+        let (floor, end) = reach(from, to);
+        let (towards, last) = match order {
+            Order::Newest => (Direction::Backward, floor),
+            Order::Oldest => (Direction::Forward, end),
+        };
+        let walk = Walk::new(&self.loki, &plan, towards, floor, end);
+        let look = look(walk, &plan, most, patience).await?;
+        let found = Found {
+            lines: look.lines.into_iter().map(|(_, line)| line).collect(),
+            reached: Ms(look.reached.div_euclid(MS)),
+            more: look.reached != last,
+            stopped: look.stopped,
+        };
+        Ok(found.cut_at(most))
     }
 
     pub async fn logs_around(&self, query: &LogAroundQuery) -> Result<LogContext, Refusal> {
@@ -359,7 +430,10 @@ impl Live {
         let floor = now() * MS - HISTORY;
         let back = Walk::new(&self.loki, &plan, backward, floor, id.ns);
         let ahead = Walk::new(&self.loki, &plan, Direction::Forward, id.ns + 1, upto());
-        let (before, after) = tokio::try_join!(look(back, &plan, n), look(ahead, &plan, n))?;
+        let (before, after) = tokio::try_join!(
+            look(back, &plan, n, PATIENCE),
+            look(ahead, &plan, n, PATIENCE)
+        )?;
         let mut older = read(&moment.entries[at + 1..]);
         older.extend(before.lines.into_iter().map(|(_, line)| line));
         older.truncate(n);

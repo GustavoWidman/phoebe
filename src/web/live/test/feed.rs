@@ -22,6 +22,7 @@ use super::Recorded;
 use crate::web::{
     live::{Live, now},
     query::{LogAroundQuery, LogPageQuery, LogQuery, LogTailQuery, Order, Refusal, Search},
+    source::Found,
     wire::{Level, LogEvent, LogLine, LogPage, Ms},
 };
 
@@ -51,6 +52,8 @@ struct Loki {
     readable: usize,
     /// how long it takes to answer
     slow: Duration,
+    /// how many answers left lines out, having as many as they may
+    full: AtomicUsize,
     /// takes connections and answers none
     stalled: AtomicBool,
     /// closes every connection
@@ -120,7 +123,11 @@ impl Loki {
         if query["direction"] == "backward" {
             found.reverse();
         }
-        found.truncate(number("limit") as usize);
+        let limit = number("limit") as usize;
+        if found.len() > limit {
+            self.full.fetch_add(1, Ordering::SeqCst);
+        }
+        found.truncate(limit);
         let found = match end - start > self.patience || unreadable {
             true => (
                 "504 Gateway Timeout",
@@ -207,6 +214,7 @@ fn loki(patience: i64, tails: Vec<Tail>) -> Arc<Loki> {
         ended: Mutex::default(),
         readable: usize::MAX,
         slow: Duration::ZERO,
+        full: AtomicUsize::new(0),
         stalled: AtomicBool::new(false),
         down: AtomicBool::new(false),
     })
@@ -237,6 +245,14 @@ async fn ahead(live: &Live, from: i64, limit: usize) -> LogPage {
     })
     .await
     .unwrap()
+}
+
+/// the first `most` lines of the last day from one of its ends
+async fn find(live: &Live, order: Order, most: usize, patience: Duration) -> Found {
+    let time = (Some(Ms(now() - 24 * 3_600_000)), None);
+    live.find(&LogQuery::default(), time, order, most, patience)
+        .await
+        .unwrap()
 }
 
 fn texts(lines: &[LogLine]) -> Vec<&str> {
@@ -454,6 +470,67 @@ async fn lines_left_out_do_not_end_a_page() {
     let page = page(&live, 5, None).await;
     assert_eq!(texts(&page.lines), ["found"]);
     assert!(page.searched_to < Ms(start / MS - 24 * 3_600_000));
+}
+
+/// Loki logs an error for some of the answers it cuts off
+#[tokio::test]
+async fn a_long_stretch_is_read_whole_without_filling_an_answer() {
+    let loki = loki(i64::MAX, Vec::new());
+    let live = loki.live().await;
+    let patience = Duration::from_secs(60);
+    let begun = now() * MS - 20 * HOUR;
+    let steady: Vec<String> = (0..20_000).map(|n| format!("line {n}")).collect();
+    for (at, line) in (0..).zip(&steady) {
+        loki.write(begun + at * 3_000 * MS, line);
+    }
+
+    let newest = find(&live, Order::Newest, 50_000, patience).await;
+    assert!(newest.lines.iter().rev().map(|line| &line.text).eq(&steady));
+    assert!(!newest.more && newest.stopped.is_none());
+    assert!(newest.reached <= Ms(begun / MS));
+    let oldest = find(&live, Order::Oldest, 50_000, patience).await;
+    assert!(oldest.lines.iter().map(|line| &line.text).eq(&steady));
+    assert!(!oldest.more && oldest.stopped.is_none());
+
+    let some = find(&live, Order::Newest, 7_000, patience).await;
+    assert_eq!(some.lines[..], newest.lines[..7_000]);
+    assert_eq!(some.reached, some.lines[6_999].at);
+    assert!(some.more && some.stopped.is_none());
+    assert_eq!(loki.full.load(Ordering::SeqCst), 0);
+
+    // a burst nothing announced does fill one, which loses none of it
+    for n in 0..20_000 {
+        loki.write(begun + 8 * HOUR + n * MS, &format!("burst {n}"));
+    }
+    for order in [Order::Newest, Order::Oldest] {
+        let mut ids: Vec<String> = (find(&live, order, 50_000, patience).await.lines)
+            .into_iter()
+            .map(|line| line.id)
+            .collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), 40_000);
+    }
+}
+
+#[tokio::test]
+async fn a_stretch_too_long_for_the_patience_is_whole_as_far_as_it_goes() {
+    let mut loki = loki(i64::MAX, Vec::new());
+    Arc::get_mut(&mut loki).unwrap().slow = Duration::from_millis(100);
+    let live = loki.live().await;
+    let begun = now() * MS - 23 * HOUR;
+    for n in 0..23 * 3_600 {
+        loki.write(begun + n * 1_000 * MS, &format!("line {n}"));
+    }
+    let found = find(&live, Order::Newest, 100_000, Duration::from_millis(1_500)).await;
+    assert_eq!(found.stopped.as_deref(), Some("1.5 s were over"));
+    assert!(found.more);
+    let read = found.lines.len() as i64;
+    let written = (now() - found.reached.0) / 1_000;
+    assert!(
+        read > 1_000 && (written - read).abs() < 5,
+        "{read} of {written}"
+    );
 }
 
 #[tokio::test]

@@ -9,7 +9,7 @@ use serde::Serialize;
 
 use super::{
     Common, count, cut, line_of_json,
-    lines::{Filters, Found, PATIENCE, Record, find, letter, one_unit, records, source_of, wrote},
+    lines::{Filters, Record, letter, one_unit, records, source_of, wrote},
     pair, plain,
     suggest::Suggested,
     what::What,
@@ -17,13 +17,15 @@ use super::{
 };
 use crate::web::{
     query::{LogTailQuery, Order, Refusal},
-    source::Source,
+    source::{Found, Source},
     wire::{Hostname, LogEvent, LogLine, Ms},
 };
 
 const LINES: usize = 100;
 /// the characters shown of a line
 const WIDTH: usize = 400;
+/// how long lines are looked for before what was found has to do
+const PATIENCE: Duration = Duration::from_secs(15);
 /// how long a store may take to answer the goodbye of a tail
 const GOODBYE: Duration = Duration::from_millis(500);
 
@@ -99,15 +101,6 @@ pub struct Answer {
 }
 
 pub async fn ask(source: &Source, ask: &Ask, zone: &TimeZone) -> Result<Answer, Refusal> {
-    within(source, ask, zone, PATIENCE).await
-}
-
-pub async fn within(
-    source: &Source,
-    ask: &Ask,
-    zone: &TimeZone,
-    patience: Duration,
-) -> Result<Answer, Refusal> {
     let registry = source.registry();
     let what = What::read(ask.what.as_deref(), registry)?;
     let query = ask.filters.query(&what, registry)?;
@@ -136,7 +129,9 @@ pub async fn within(
         None => {
             let (since, until) = clock.window(ask.since.as_ref(), ask.until.as_ref())?;
             let time = (since, until);
-            let mut found = find(source, &query, time, Order::Newest, ask.n, patience).await?;
+            let mut found = source
+                .find(&query, time, Order::Newest, ask.n, PATIENCE)
+                .await?;
             if !found.more && since.is_some_and(|since| since < found.reached) {
                 found.stopped = Some("no older logs are kept".into());
             }
@@ -150,21 +145,13 @@ pub async fn within(
         Some(moment) => {
             let half = ask.n / 2;
             let (back, ahead) = tokio::try_join!(
-                find(
-                    source,
-                    &query,
-                    (None, around),
-                    Order::Newest,
-                    half,
-                    patience
-                ),
-                find(
-                    source,
+                source.find(&query, (None, around), Order::Newest, half, PATIENCE),
+                source.find(
                     &query,
                     (around, None),
                     Order::Oldest,
                     ask.n - half,
-                    patience
+                    PATIENCE
                 ),
             )?;
             answer.rest = (back.more || ahead.more).then(|| ask.wider(&clock, moment));

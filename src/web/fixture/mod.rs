@@ -44,7 +44,7 @@ use super::{
     session::{Key, Sessions},
     signin::Signin,
     site::{self, Access, Settings},
-    source::Source,
+    source::{Found, Source},
     whois::{CAPABILITY, Peer, Whois},
     wire::{
         Alert, AlertDetail, AlertId, FixtureClock, Latency, LogContext, LogEvent, LogLine, LogPage,
@@ -276,22 +276,12 @@ impl Fixture {
     pub fn logs(&self, query: &LogPageQuery) -> Result<LogPage, Refusal> {
         let filter = filter(&query.lines)?;
         let limit = query.limit.clamp(1, LogPageQuery::MAX_LIMIT);
-        let now = self.now();
-        let floor = query.from.map_or(0, |from| from.0).max(now - HISTORY);
-        let to = query.to.map_or(now, |to| (to.0 - 1).min(now));
+        let (floor, to, end) = self.reach(query.from, query.to);
         if query.order == Order::Oldest {
-            let mut lines = Vec::new();
-            let mut from = floor;
-            while from <= to && lines.len() < limit {
-                let upto = (from + HOUR - 1).min(to);
-                lines.extend(logs::between(from, upto, &filter));
-                from = upto + 1;
-            }
-            let more = lines.len() > limit || from <= to;
+            let mut lines = newer(floor, to, limit + 1, &filter);
+            let more = lines.len() > limit;
             lines.truncate(limit);
             let last = lines.last().filter(|_| more).map(|(id, _)| id.ns / NS);
-            // the end of what there is to read is a minute from now
-            let end = query.to.map_or(now + 60_000, |to| to.0);
             return Ok(LogPage {
                 lines: lines.into_iter().rev().map(|(_, line)| line).collect(),
                 before: None,
@@ -318,6 +308,43 @@ impl Fixture {
             searched_to: Ms(last.map_or(floor, |id| id.ns / NS)),
             lines: lines.into_iter().map(|(_, line)| line).collect(),
         })
+    }
+
+    /// a time asked about: its first and last moments, and where a search ahead
+    /// is through with it, a minute from now unless it ends before
+    fn reach(&self, from: Option<Ms>, to: Option<Ms>) -> (i64, i64, i64) {
+        let now = self.now();
+        (
+            from.map_or(0, |from| from.0).max(now - HISTORY),
+            to.map_or(now, |to| (to.0 - 1).min(now)),
+            to.map_or(now + 60_000, |to| to.0),
+        )
+    }
+
+    pub fn find(
+        &self,
+        query: &LogQuery,
+        (from, to): (Option<Ms>, Option<Ms>),
+        order: Order,
+        most: usize,
+    ) -> Result<Found, Refusal> {
+        let filter = filter(query)?;
+        let (floor, to, end) = self.reach(from, to);
+        let after = LineId {
+            ns: (to + 1) * NS,
+            hash: 0,
+        };
+        let (lines, reached) = match order {
+            Order::Newest => (older(after, floor, most + 1, &filter), floor),
+            Order::Oldest => (newer(floor, to, most + 1, &filter), end),
+        };
+        let found = Found {
+            lines: lines.into_iter().map(|(_, line)| line).collect(),
+            reached: Ms(reached),
+            more: false,
+            stopped: None,
+        };
+        Ok(found.cut_at(most))
     }
 
     pub fn logs_around(&self, query: &LogAroundQuery) -> Result<LogContext, Refusal> {
@@ -440,6 +467,18 @@ fn older(upper: LineId, floor: i64, most: usize, filter: &Filter) -> Vec<(LineId
         to = from - 1;
     }
     lines.truncate(most);
+    lines
+}
+
+/// the first lines of `[from, to]`, about `most` of them if there are as many,
+/// oldest first, looked for an hour at a time
+fn newer(mut from: i64, to: i64, most: usize, filter: &Filter) -> Vec<(LineId, LogLine)> {
+    let mut lines = Vec::new();
+    while from <= to && lines.len() < most {
+        let upto = (from + HOUR - 1).min(to);
+        lines.extend(logs::between(from, upto, filter));
+        from = upto + 1;
+    }
     lines
 }
 

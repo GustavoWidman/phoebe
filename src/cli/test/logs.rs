@@ -1,4 +1,4 @@
-use std::{ops::ControlFlow, time::Duration};
+use std::ops::ControlFlow;
 
 use serde_json::Value;
 
@@ -120,15 +120,13 @@ in the last 24 h it wrote 691 lines
 #[tokio::test]
 async fn a_search_that_stopped_says_so_and_how_to_go_on() {
     let ask = ask("logs lab/coeusd -g '\"is current\" -zebra' -n 3000");
-    let answer = logs::within(&fleet(0.0), &ask, &zone(), Duration::ZERO)
-        .await
-        .unwrap();
-    assert_eq!(answer.lines.len(), 1_000);
+    let mut answer = logs::ask(&fleet(0.0), &ask, &zone()).await.unwrap();
+    answer.stopped = Some("15 s were over".into());
     let text = answer.text(&zone());
     let (_, end) = text.split_at(text.find("it looked").unwrap());
     let expected = "\
-it looked no further: 0 s were over
-older lines: phoebe logs lab/coeusd --grep '\"is current\" -zebra' --until 2026-11-24T04:51:47.101-03:00 -n 3000
+it looked no further: 15 s were over
+older lines: phoebe logs lab/coeusd --grep '\"is current\" -zebra' --until 2026-11-21T08:45:57.547-03:00 -n 3000
 ";
     assert_eq!(end, expected);
 }

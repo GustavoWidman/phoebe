@@ -1,21 +1,18 @@
 //! the lines a question is about: which, how they are read from the store,
 //! and the records they make
 
-use std::{collections::HashMap, str::FromStr, time::Duration};
+use std::{collections::HashMap, str::FromStr};
 
 use clap::{Args, ValueEnum};
-use tokio::time::Instant;
 
 use super::{suggest::Suggested, what::What};
 use crate::web::{
     live::registry::Registry,
-    query::{LogPageQuery, LogQuery, Order, Refusal, Search},
+    query::{LogQuery, Refusal, Search},
     source::Source,
-    wire::{Hostname, Level, LogLine, Ms},
+    wire::{Hostname, Level, LogLine},
 };
 
-/// how long lines are looked for before what was found has to do
-pub const PATIENCE: Duration = Duration::from_secs(15);
 /// a unit writes the lines of one record at once; one that comes later starts
 /// its own
 const TOGETHER: i64 = 2_000;
@@ -72,117 +69,6 @@ impl Filters {
         command
             .flag("--grep", self.grep.as_ref().map(|grep| &*grep.written))
             .flag("--level", level.as_ref().map(|level| level.get_name()))
-    }
-}
-
-/// the lines of some time that come first, looking from one of its ends
-pub struct Found {
-    /// in the order they were come by
-    pub lines: Vec<LogLine>,
-    /// no line is missing from where it began to here
-    pub reached: Ms,
-    /// whether there may be more past there
-    pub more: bool,
-    /// why it stopped there, when that was not for having found enough
-    pub stopped: Option<String>,
-}
-
-/// the first `most` lines `query` wants in `[from, to)`, from the end `order`
-/// says, as far as `patience` allows
-pub async fn find(
-    source: &Source,
-    query: &LogQuery,
-    (from, to): (Option<Ms>, Option<Ms>),
-    order: Order,
-    most: usize,
-    patience: Duration,
-) -> Result<Found, Refusal> {
-    let over = Instant::now() + patience;
-    let mut found = Found {
-        lines: Vec::new(),
-        reached: match order {
-            Order::Newest => to.unwrap_or_else(|| source.now()),
-            Order::Oldest => from.unwrap_or(Ms(0)),
-        },
-        more: true,
-        stopped: None,
-    };
-    let mut page = LogPageQuery {
-        lines: query.clone(),
-        from,
-        to,
-        before: None,
-        order,
-        limit: 0,
-    };
-    let late = || format!("{} s were over", patience.as_secs());
-    let mut asked = false;
-    while found.more && found.lines.len() < most {
-        // looking ahead, a page starts at the moment the one before it ended
-        // in, whose lines come again
-        let again = match order {
-            Order::Newest => 0,
-            Order::Oldest => found.at_the_end(),
-        };
-        // one more tells whether there are any more
-        page.limit = (most - found.lines.len() + again + 1).min(LogPageQuery::MAX_LIMIT);
-        let left = over.saturating_duration_since(Instant::now());
-        let answer = match asked {
-            false => Ok(source.logs(&page).await?),
-            true if left.is_zero() => Err(late()),
-            true => match tokio::time::timeout(left, source.logs(&page)).await {
-                Ok(answer) => answer.map_err(|refusal| refusal.to_string()),
-                Err(_) => Err(late()),
-            },
-        };
-        let answer = match answer {
-            Ok(answer) => answer,
-            Err(reason) => {
-                found.stopped = Some(reason);
-                break;
-            }
-        };
-        asked = true;
-        let known = found.lines.len();
-        match order {
-            Order::Newest => found.lines.extend(answer.lines),
-            Order::Oldest => {
-                let last: Vec<String> = found.lines[known - again..]
-                    .iter()
-                    .map(|line| line.id.clone())
-                    .collect();
-                let ahead = answer.lines.into_iter().rev();
-                found
-                    .lines
-                    .extend(ahead.filter(|line| !last.contains(&line.id)));
-                if page.from == Some(answer.searched_to) && found.lines.len() == known {
-                    let reason = "more lines were written at that moment than a page holds";
-                    found.stopped = Some(reason.into());
-                    break;
-                }
-                page.from = Some(answer.searched_to);
-            }
-        }
-        found.reached = answer.searched_to;
-        found.more = match order {
-            Order::Newest => answer.before.is_some(),
-            Order::Oldest => found.reached <= source.now(),
-        };
-        page.before = answer.before;
-    }
-    if found.lines.len() > most {
-        found.lines.truncate(most);
-        found.reached = found.lines[most - 1].at;
-        found.more = true;
-    }
-    Ok(found)
-}
-
-impl Found {
-    /// how many of the last lines are of the moment it reached
-    fn at_the_end(&self) -> usize {
-        let lines = self.lines.iter().rev();
-        lines.take_while(|line| line.at == self.reached).count()
     }
 }
 
