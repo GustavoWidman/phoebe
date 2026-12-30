@@ -92,6 +92,41 @@ what is read from the past is violet, so 3 am never passes for now.
 link opens on what you were looking at. on a phone it installs on the home
 screen and opens without a network, on the fleet as that phone last saw it.
 
+## from a terminal
+
+the same fleet reads as text on every machine, for whoever is already in a shell.
+mostly that's a coding agent, so the answers are short, and they say so when they
+aren't the whole truth:
+
+```bash
+# what is wrong now, then every machine
+phoebe status
+
+# what lab complained of since this morning, by pattern
+phoebe digest lab --since 8:00 -l warn
+
+# the lines on both sides of a moment
+phoebe logs oracle-1 --around 14:57
+```
+
+`digest` is the one to start with. it reads up to 50,000 lines, folds those that
+only differ in their values into one, and marks what wasn't there in the stretch
+just before:
+
+```text
+$ phoebe digest oracle-1/lavalink --since 14:50 --until 15:10
+oracle-1/lavalink from 2026-11-25 14:50:00 to 15:10:00 (-03:00): 35 lines, seen from lab
+10 records, 5 E 1 W 4 I 0 D, in 3 patterns
+count  before     first     last      pattern
+    5     new  E  14:57:03  14:58:25  java.lang.OutOfMemoryError: Java heap space
+    1     new  W  14:56:12  14:56:12  Java heap 1.96 GiB of 2.00 GiB in use, GC overhead 41%
+    4       2  I  14:50:34  14:53:28  player update: <*> players, 0 frames lost
+```
+
+the commands ask any node that answers, so they work while the app is down, and
+they only read. the package also carries a skill that teaches an agent to use
+them instead of ssh and `journalctl`. [docs/cli.md](docs/cli.md) has all of it.
+
 ## what runs where
 
 **every machine** runs a node exporter and vector, which sends its log to every
@@ -337,6 +372,8 @@ services.phoebe.alerting.receivers.responder = {
   and how alerts travel.
 - [docs/app.md](docs/app.md): the server. signing in, the tunnel, where each
   number comes from, the logs, the pushes and every route.
+- [docs/cli.md](docs/cli.md): the commands, how a digest is made, and the skill for
+  coding agents.
 - [docs/web.md](docs/web.md): the web app. the screens, how it updates itself, the
   design system, the budgets and the contract with the server.
 - [docs/development.md](docs/development.md): working on it. the simulated fleet,

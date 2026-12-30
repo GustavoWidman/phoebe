@@ -125,3 +125,7 @@ generate, and `PHOEBE_BLESS=1 cargo test web::` rewrites both, along with
 the service worker's tests read. another test fails while a kind the types
 declare shows up in no example, so the contract can't quietly fall behind the
 types.
+
+`contract/problems.json` holds made-up fleets and what is wrong with each. the
+app's `derive/status.ts` and `phoebe status` are both tested against it, so they
+never disagree. `PHOEBE_BLESS=1 cargo test cli::` rewrites it from the rust side.
