@@ -107,7 +107,8 @@ on its tailnet address and the agent is refused, and reads every route as that
 browser over the socket. it checks that both prometheus scrape all three
 machines, that each app streams every machine up and every probe from both
 nodes, that a job on a timer waits between two runs with nothing lost in its
-history, that a line logged on the agent reaches both lokis, that lines logged
+history, that a line logged on the agent reaches both lokis, that `phoebe status`, `logs`,
+`digest` and `alerts` tell of all this on the agent, which is no node, that lines logged
 while one loki is stopped reach it once it starts again, that a failed unit
 fires in both apps seen by both nodes and pushes exactly once, signed and
 encrypted, that both apps' timelines show who pushed it, that stopping a
@@ -203,7 +204,9 @@ app.
 │       └── web/          # services.phoebe.web, its service on each platform, and the certificate
 ├── contract/
 │   ├── web.json          # an example of every message the app reads
-│   └── push.json         # a page alert's push as the hook sends it
+│   ├── push.json         # a page alert's push as the hook sends it
+│   └── problems.json     # what the app and `phoebe status` both have to call wrong
+├── skills/phoebe/        # teaches a coding agent the commands
 ├── worker/               # the offline Worker, its page and its tests
 ├── web/
 │   ├── design/system.md  # the design system, which the design gate holds the build to
@@ -228,6 +231,14 @@ app.
 │   └── tests/e2e/        # the end-to-end tests
 └── src/
     ├── main.rs           # the binary
+    ├── cli/              # the commands, one file each, and what they share:
+    │   ├── node.rs       # which node answers
+    │   ├── what.rs       # the name asked about
+    │   ├── when.rs       # times, as they are typed and printed
+    │   ├── lines.rs      # searches, and the records lines make
+    │   ├── template.rs   # what lines of one pattern have in common
+    │   ├── verdict.rs    # what is wrong, as the app says it
+    │   └── suggest.rs    # the commands an answer ends with
     └── web/
         ├── wire.rs       # every shape the app reads
         ├── query.rs      # what it asks, parsed at the edge
