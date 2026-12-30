@@ -1,8 +1,10 @@
 //! the commands over the simulated fleet, its clock held, as a reader three
 //! hours behind UTC sees them
 
+mod digest;
 mod logs;
 mod node;
+mod template;
 mod units;
 mod when;
 

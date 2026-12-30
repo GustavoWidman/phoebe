@@ -215,6 +215,28 @@ pub fn records(lines: &[LogLine]) -> Vec<Record<'_>> {
     records
 }
 
+/// the unit that wrote every one of `lines`, when it was asked for by name on
+/// one machine
+pub fn one_unit(what: &What, lines: &[LogLine]) -> Option<String> {
+    let first = lines.first()?;
+    let named = what.name.is_some() && what.machine.is_some();
+    (named && lines.iter().all(|line| line.unit == first.unit)).then(|| first.unit.clone())
+}
+
+/// how many lines something wrote in the last 24 hours, for when none of those
+/// asked for are there. refused when it is a unit nobody has, and none when the
+/// store does not say
+pub async fn wrote(source: &Source, what: &What, query: &LogQuery) -> Result<Option<u64>, Refusal> {
+    let Ok(sources) = source.log_sources().await else {
+        return Ok(None);
+    };
+    what.unheard(source.registry(), &sources)?;
+    let own = sources
+        .iter()
+        .filter(|source| what.holds(source, &query.unit.only));
+    Ok(Some(own.map(|source| source.lines).sum()))
+}
+
 /// where a line is from, without what the reader knows already: the machine
 /// asked about, and the unit when every line is from one
 pub fn source_of(line: &LogLine, machine: Option<&Hostname>, unit: Option<&str>) -> String {

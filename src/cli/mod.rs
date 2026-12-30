@@ -6,10 +6,12 @@
 //! each command asks a [Source] and has an [Answer], which is either printed
 //! as JSON or written out as text. the text says nothing the JSON does not.
 
+mod digest;
 mod lines;
 mod logs;
 mod node;
 mod suggest;
+mod template;
 mod units;
 mod what;
 mod when;
@@ -43,6 +45,10 @@ pub enum Command {
     /// oldest first
     Logs(logs::Ask),
 
+    /// Sum up what a stretch of log says: how often each pattern of line was
+    /// written, the most severe and the new ones first
+    Digest(digest::Ask),
+
     /// List the units that wrote in the last 24 hours, with how many lines
     /// and errors each wrote, the most errors first
     Units(units::Ask),
@@ -74,6 +80,7 @@ impl Command {
     fn common(&self) -> &Common {
         match self {
             Self::Logs(ask) => &ask.common,
+            Self::Digest(ask) => &ask.common,
             Self::Units(ask) => &ask.common,
         }
     }
@@ -81,7 +88,7 @@ impl Command {
     /// the stores its answer comes from
     fn stores(&self) -> &'static [Store] {
         match self {
-            Self::Logs(_) | Self::Units(_) => &[Store::Loki],
+            Self::Logs(_) | Self::Digest(_) | Self::Units(_) => &[Store::Loki],
         }
     }
 }
@@ -117,6 +124,7 @@ async fn reply(command: &Command, source: &Source, zone: &TimeZone) -> Result<St
     let json = command.common().json;
     Ok(match command {
         Command::Logs(ask) => shown(&logs::ask(source, ask, zone).await?, json, zone),
+        Command::Digest(ask) => shown(&digest::ask(source, ask, zone).await?, json, zone),
         Command::Units(ask) => shown(&units::ask(source, ask).await?, json, zone),
     })
 }

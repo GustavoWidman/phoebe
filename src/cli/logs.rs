@@ -9,7 +9,7 @@ use serde::Serialize;
 
 use super::{
     Common, count, cut, line_of_json,
-    lines::{Filters, Found, PATIENCE, Record, find, letter, records, source_of},
+    lines::{Filters, Found, PATIENCE, Record, find, letter, one_unit, records, source_of, wrote},
     plain,
     suggest::Suggested,
     what::What,
@@ -176,23 +176,16 @@ pub async fn within(
             answer.lines.extend(ahead.lines);
         }
     }
-    if let (Some(_), Some(_), Some(first)) = (&what.name, &what.machine, answer.lines.first())
-        && answer.lines.iter().all(|line| line.unit == first.unit)
-    {
-        answer.unit = Some(first.unit.clone());
-    }
-    if answer.lines.is_empty()
-        && let Ok(sources) = source.log_sources().await
-    {
-        match what.unheard(registry, &sources) {
+    answer.unit = one_unit(&what, &answer.lines);
+    if answer.lines.is_empty() {
+        answer.wrote = match wrote(source, &what, &query).await {
             // it may yet write its first line
-            Err(refusal) if ask.follow => log::warn!("{refusal}"),
-            heard => heard?,
-        }
-        let own = sources
-            .iter()
-            .filter(|source| what.holds(source, &query.unit.only));
-        answer.wrote = Some(own.map(|source| source.lines).sum());
+            Err(refusal) if ask.follow => {
+                log::warn!("{refusal}");
+                Some(0)
+            }
+            wrote => wrote?,
+        };
     }
     Ok(answer)
 }
@@ -251,10 +244,8 @@ impl super::Answer for Answer {
         let mut writer = Writer::new(self, &clock);
         text.push_str(&writer.write(&self.lines));
         if let Some(wrote) = self.wrote {
-            text.push_str(&format!(
-                "in the last 24 h it wrote {}\n",
-                count(wrote as usize, "line")
-            ));
+            let wrote = count(wrote as usize, "line");
+            text.push_str(&format!("in the last 24 h it wrote {wrote}\n"));
         }
         if writer.cut > 0 {
             let cut = count(writer.cut, "line");

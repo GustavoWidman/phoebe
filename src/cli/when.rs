@@ -183,6 +183,14 @@ impl Clock {
         self.write(at, "%H:%M:%S")
     }
 
+    /// the time alone when it is today's, else the day with it
+    pub fn near(&self, at: Ms) -> String {
+        match self.day(at) == self.day(self.now) {
+            true => self.time(at),
+            false => self.moment(at),
+        }
+    }
+
     /// `2026-12-29`
     pub fn day(&self, at: Ms) -> String {
         self.write(at, "%Y-%m-%d")
