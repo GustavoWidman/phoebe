@@ -509,16 +509,7 @@ impl Live {
         }
         let alert = find()?;
         let mut timeline: Vec<TimelineEntry> = timelines.into_iter().flatten().collect();
-        timeline.extend(
-            notices
-                .into_iter()
-                .filter(|(_, _, notice)| notice.delivered > 0)
-                .map(|(by, at, notice)| TimelineEntry::Notified {
-                    at: Ms(at),
-                    by,
-                    resolved: notice.resolved,
-                }),
-        );
+        timeline.extend(alerts::pushes(notices, alert.starts_at.0));
         timeline.sort_by_key(entry_at);
         Ok(AlertDetail { alert, timeline })
     }
