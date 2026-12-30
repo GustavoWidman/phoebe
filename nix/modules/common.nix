@@ -309,6 +309,20 @@ in
       '';
     };
 
+    logs.ignore = mkOption {
+      type = types.attrsOf (types.listOf types.str);
+      default = { };
+      example = {
+        "resolver.service" = [ "client closed the connection" ];
+      };
+      description = ''
+        Lines that stay on this machine rather than go to the nodes, as regular
+        expressions by the unit that writes them, or on darwin by the log file
+        they are in. An instance of a unit goes by the name its lines are
+        labelled with, such as `session.scope`.
+      '';
+    };
+
     generated = mkOption {
       type = types.raw;
       internal = true;

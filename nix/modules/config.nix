@@ -524,25 +524,29 @@ let
           ''
       );
     };
-    # lines the stores only call an error stay on their machine. loki logs one
-    # for every query a client gives up on, a browser closing a log tail among
-    # them, and for every query it ends itself once it has the lines asked for.
-    # shipped back into loki, those would swamp the very tail being read. the
-    # blackbox exporter logs two for every probe that fails, for each prometheus
-    # that asked, and has no flag against it. `probe_success` holds the same
+    # the lines in `logs.ignore`, and the ones the stores below only call an
+    # error, stay on their machine. loki logs one for every query a client
+    # gives up on, a browser closing a log tail among them, and for every query
+    # it ends itself once it has the lines asked for. shipped back into loki,
+    # those would swamp the very tail being read. the blackbox exporter logs two
+    # for every probe that fails, for each prometheus that asked, and has no
+    # flag against it. `probe_success` holds the same
     transforms.quiet = {
       type = "filter";
       inputs = [ "labelled" ];
       condition =
         let
           store = name: unit: if journald then unit else "/var/log/phoebe-${name}.log";
-          ignored = {
-            ${store "loki" "loki.service"} = [
-              "context canceled"
-              "error notifying scheduler about finished query. err=EOF"
-            ];
-            ${store "blackbox" "prometheus-blackbox-exporter.service"} = [ " module=\\S+ target=" ];
-          };
+          ignored = lib.zipAttrsWith (_: lib.concatLists) [
+            {
+              ${store "loki" "loki.service"} = [
+                "context canceled"
+                "error notifying scheduler about finished query. err=EOF"
+              ];
+              ${store "blackbox" "prometheus-blackbox-exporter.service"} = [ " module=\\S+ target=" ];
+            }
+            cfg.logs.ignore
+          ];
           writer = if journald then ".unit" else ".file";
           regex = pattern: "r'${lib.escape [ "'" ] pattern}'";
           by =

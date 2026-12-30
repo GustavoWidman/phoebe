@@ -19,10 +19,12 @@ how an alert gets from a rule to somebody.
   the newest lines for that node only. when a nixos machine shuts down, vector
   stops before loki and the network do, so it still sends what it holds. a
   node it can't reach by then costs a minute, and gets the rest after the next
-  start. on nixos each line is labelled with its machine, its level and its
-  unit, where instances of one unit share a label: every `session-<n>.scope`
-  is `session.scope`, every `coeus-job-<n>.service` is `coeus-job.service`,
-  every `user@<uid>.service` is `user@.service`.
+  start. what loki logs for a canceled query and the blackbox exporter for a
+  failed probe stays on the machine, and so do the lines `logs.ignore` names,
+  by the unit or file that writes them. on nixos each line is labelled with its
+  machine, its level and its unit, where instances of one unit share a label:
+  every `session-<n>.scope` is `session.scope`, every `coeus-job-<n>.service`
+  is `coeus-job.service`, every `user@<uid>.service` is `user@.service`.
 
 every machine's node exporter serves the `*.prom` files of
 `services.phoebe.textfileDirectories` (globs allowed, empty by default), so a

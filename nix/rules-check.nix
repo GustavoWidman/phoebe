@@ -170,6 +170,7 @@ let
             services.phoebe = {
               enable = true;
               inherit fleet;
+              logs.ignore."resolver.service" = [ "can't read: client closed the connection" ];
               alerting.webhook = "http://127.0.0.1:8080/alerts";
               alerting.receivers = {
                 archive.urlFile = "/run/agenix/archive-url";
@@ -782,6 +783,17 @@ let
         no_outputs_from = [ "quiet" ];
       }
       {
+        name = "a line the machine ignores stays out of loki";
+        inputs = [
+          (logs {
+            _SYSTEMD_UNIT = "resolver.service";
+            PRIORITY = "3";
+            message = "can't read: client closed the connection";
+          })
+        ];
+        no_outputs_from = [ "quiet" ];
+      }
+      {
         name = "every other line reaches loki, loki's own included";
         inputs = [
           (logs {
@@ -795,6 +807,11 @@ let
             message = ''time=2026-01-01T00:00:00.000Z level=ERROR source=main.go:154 msg="Error loading config" err="no such file"'';
           })
           (logs {
+            _SYSTEMD_UNIT = "resolver.service";
+            PRIORITY = "3";
+            message = "no upstream answers";
+          })
+          (logs {
             _SYSTEMD_UNIT = "web.service";
             PRIORITY = "6";
             message = "context canceled";
@@ -806,7 +823,7 @@ let
             conditions = [
               {
                 type = "vrl";
-                source = ''.machine == "n1" && includes(["loki.service", "prometheus-blackbox-exporter.service", "web.service"], .unit)'';
+                source = ''.machine == "n1" && includes(["loki.service", "prometheus-blackbox-exporter.service", "resolver.service", "web.service"], .unit)'';
               }
             ];
           }
