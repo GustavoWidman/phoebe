@@ -42,6 +42,19 @@ use crate::web::{
 
 const FLEET: &str = "/etc/phoebe/fleet.json";
 
+/// what `phoebe --help` ends with
+pub const EXAMPLES: &str = "\
+Examples:
+  phoebe status                            what is wrong now, and how the fleet does
+  phoebe status oracle-1/lavalink          one service, or a machine
+  phoebe digest lab --since 6h -l warn     what a machine complained of, by pattern
+  phoebe logs lab/sshd -n 50               the newest lines of a unit
+  phoebe logs oracle-1 --around 14:57      what was written on both sides of a moment
+  phoebe logs -g '\"timed out\" -probe' -f   the lines that arrive with a phrase in them
+  phoebe alerts --since 3d                 what fires, and what resolved
+  phoebe units lab                         which units write, and how many errors
+";
+
 #[derive(Subcommand, Clone, Debug)]
 pub enum Command {
     /// Tell what is wrong now, and how the machines and services are doing
