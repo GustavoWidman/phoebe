@@ -86,7 +86,11 @@ async fn a_name_nobody_has_is_refused_with_those_close_to_it() {
     );
     assert_eq!(
         refuses("units lab/lavalink").await,
-        r#"no unit "lavalink" wrote in the last 24 h on lab; lavalink runs on oracle-1"#
+        r#"no unit "lavalink" wrote in the last 24 h on lab; it is on oracle-1"#
+    );
+    assert_eq!(
+        refuses("units lab/sshd").await,
+        r#"no unit "sshd" wrote in the last 24 h on lab; it is on oracle-2"#
     );
     assert_eq!(
         refuses("units labb/lavalink").await,
@@ -94,7 +98,7 @@ async fn a_name_nobody_has_is_refused_with_those_close_to_it() {
     );
     assert_eq!(
         refuses("units portfolio").await,
-        "portfolio is known by its probes alone, so which unit writes its logs is not known; `phoebe units oracle-2` lists those that write there"
+        "oracle-2/portfolio is known by its probes alone, so which unit writes its logs is not known; `phoebe units oracle-2` lists those that write there"
     );
 }
 

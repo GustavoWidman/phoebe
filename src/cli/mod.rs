@@ -6,7 +6,10 @@
 //! each command asks a [Source] and has an [Answer], which is either printed
 //! as JSON or written out as text. the text says nothing the JSON does not.
 
+mod lines;
+mod logs;
 mod node;
+mod suggest;
 mod units;
 mod what;
 mod when;
@@ -16,6 +19,7 @@ mod test;
 
 use std::{
     io::{self, Write},
+    ops::ControlFlow,
     path::PathBuf,
     process::ExitCode,
 };
@@ -31,8 +35,14 @@ use crate::web::{
     source::Source,
 };
 
+const FLEET: &str = "/etc/phoebe/fleet.json";
+
 #[derive(Subcommand, Clone, Debug)]
 pub enum Command {
+    /// Print what was written: the newest lines unless told otherwise, the
+    /// oldest first
+    Logs(logs::Ask),
+
     /// List the units that wrote in the last 24 hours, with how many lines
     /// and errors each wrote, the most errors first
     Units(units::Ask),
@@ -51,7 +61,7 @@ pub struct Common {
     node: Option<String>,
 
     /// The fleet's registry, as every machine writes it
-    #[arg(long, value_name = "FILE", default_value = "/etc/phoebe/fleet.json")]
+    #[arg(long, value_name = "FILE", default_value = FLEET)]
     fleet: PathBuf,
 }
 
@@ -63,6 +73,7 @@ pub trait Answer: Serialize {
 impl Command {
     fn common(&self) -> &Common {
         match self {
+            Self::Logs(ask) => &ask.common,
             Self::Units(ask) => &ask.common,
         }
     }
@@ -70,13 +81,13 @@ impl Command {
     /// the stores its answer comes from
     fn stores(&self) -> &'static [Store] {
         match self {
-            Self::Units(_) => &[Store::Loki],
+            Self::Logs(_) | Self::Units(_) => &[Store::Loki],
         }
     }
 }
 
 /// answers `command` on stdout, or says on stderr why it cannot
-pub async fn run(command: Command) -> ExitCode {
+pub async fn run(command: &Command) -> ExitCode {
     match answer(command).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(refusal) => {
@@ -86,19 +97,26 @@ pub async fn run(command: Command) -> ExitCode {
     }
 }
 
-async fn answer(command: Command) -> Result<(), Refusal> {
+async fn answer(command: &Command) -> Result<(), Refusal> {
     let common = command.common();
     let registry = Registry::load(&common.fleet)
         .map_err(|error| Refusal::Unavailable(format!("{error:#}")))?;
     let node = node::choose(&registry, common.node.as_deref(), command.stores()).await?;
     let source = Source::Live(Live::new(registry, node));
-    write(&reply(&command, &source, &TimeZone::system()).await?)
+    let zone = TimeZone::system();
+    if let Command::Logs(ask) = command
+        && ask.follow
+    {
+        return logs::follow(&source, ask, &zone, write).await;
+    }
+    write(&reply(command, &source, &zone).await?).map(drop)
 }
 
 /// what `command` prints of the fleet in `source`
 async fn reply(command: &Command, source: &Source, zone: &TimeZone) -> Result<String, Refusal> {
     let json = command.common().json;
     Ok(match command {
+        Command::Logs(ask) => shown(&logs::ask(source, ask, zone).await?, json, zone),
         Command::Units(ask) => shown(&units::ask(source, ask).await?, json, zone),
     })
 }
@@ -110,14 +128,16 @@ fn shown(answer: &impl Answer, json: bool, zone: &TimeZone) -> String {
     }
 }
 
-/// writes to stdout. a reader that has seen enough, as `head` has, is no error
-fn write(text: &str) -> Result<(), Refusal> {
+/// writes to stdout, and says whether its reader wants more: one that has seen
+/// enough, as `head` has, is no error
+fn write(text: &str) -> Result<ControlFlow<()>, Refusal> {
     let mut out = io::stdout().lock();
     match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
-        Err(error) if error.kind() != io::ErrorKind::BrokenPipe => Err(Refusal::Unavailable(
-            format!("the answer could not be written: {error}"),
-        )),
-        _ => Ok(()),
+        Ok(()) => Ok(ControlFlow::Continue(())),
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(ControlFlow::Break(())),
+        Err(error) => Err(Refusal::Unavailable(format!(
+            "the answer could not be written: {error}"
+        ))),
     }
 }
 
@@ -168,6 +188,14 @@ fn table(rows: &[Vec<String>], right: &[usize]) -> String {
         table.push('\n');
     }
     table
+}
+
+/// `text`, or as much of it as `most` characters are and how many are left out
+fn cut(text: &str, most: usize) -> String {
+    match text.char_indices().nth(most) {
+        Some((end, _)) => format!("{}… +{}", &text[..end], text[end..].chars().count()),
+        None => text.to_owned(),
+    }
 }
 
 /// `no lines`, `1 line`, `2 lines`

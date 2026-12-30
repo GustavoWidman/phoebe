@@ -1,8 +1,10 @@
 //! the commands over the simulated fleet, its clock held, as a reader three
 //! hours behind UTC sees them
 
+mod logs;
 mod node;
 mod units;
+mod when;
 
 use clap::Parser;
 use jiff::tz::{TimeZone, offset};
@@ -25,14 +27,19 @@ fn zone() -> TimeZone {
     TimeZone::fixed(offset(-3))
 }
 
-/// `line` as a shell with no more than plain words passes it on
+/// `phoebe <line>` as a shell reads it
 fn command(line: &str) -> Command {
-    let words = std::iter::once("phoebe").chain(line.split(' '));
-    match Cli::try_parse_from(words)
+    let script = format!("phoebe() {{ printf '%s\\0' phoebe \"$@\"; }}; phoebe {line}");
+    let words = std::process::Command::new("sh")
+        .args(["-c", &script])
+        .output()
+        .unwrap();
+    let words = String::from_utf8(words.stdout).unwrap();
+    match Cli::try_parse_from(words.split_terminator('\0'))
         .unwrap_or_else(|error| panic!("{line}: {error}"))
         .command
     {
-        crate::Command::Ask(command) => command,
+        crate::Command::Ask(command) => *command,
         crate::Command::Web(_) => panic!("{line} is no question"),
     }
 }
@@ -47,5 +54,9 @@ async fn refuses(line: &str) -> String {
 }
 
 async fn json(line: &str) -> Value {
-    serde_json::from_str(&says(&format!("{line} --json")).await.unwrap()).unwrap()
+    let line = match line.contains("--json") {
+        true => line.to_owned(),
+        false => format!("{line} --json"),
+    };
+    serde_json::from_str(&says(&line).await.unwrap()).unwrap()
 }
