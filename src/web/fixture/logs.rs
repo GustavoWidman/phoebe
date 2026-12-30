@@ -17,7 +17,10 @@ use super::{
 };
 use crate::web::{
     grid::Grid,
-    live::read::{Written, read},
+    live::{
+        logs::writes_as,
+        read::{Written, read},
+    },
     query::{LineId, Pattern, Pick, Search},
     wire::{Hostname, Level, LogLine, LogSource, LogVolume, Ms, ServiceName, UnitState},
 };
@@ -95,15 +98,6 @@ pub struct Filter {
     /// each an expression a line has to match, or must not
     pub terms: Vec<(bool, Regex)>,
     pub level: Option<Level>,
-}
-
-/// whether `name`, a unit or a launchd label, is the one that writes as
-/// `unit`
-fn writes_as(name: &str, unit: &str) -> bool {
-    name == unit
-        || unit.rsplit_once('/').is_some_and(|(_, file)| {
-            !name.starts_with('/') && file.starts_with(name.rsplit('.').next().unwrap_or(name))
-        })
 }
 
 impl Filter {
