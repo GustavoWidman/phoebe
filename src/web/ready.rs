@@ -117,7 +117,36 @@ where
     }
 }
 
-/// a node's stores, by where each says it is ready
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Store {
+    Prometheus,
+    Loki,
+    Alertmanager,
+}
+
+impl Store {
+    pub const ALL: [Self; 3] = [Self::Prometheus, Self::Loki, Self::Alertmanager];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Prometheus => "prometheus",
+            Self::Loki => "loki",
+            Self::Alertmanager => "alertmanager",
+        }
+    }
+
+    /// where `node`'s says it is ready
+    fn ready(self, registry: &Registry, node: &Hostname) -> String {
+        let ports = registry.ports;
+        match self {
+            Self::Prometheus => format!("{}/-/ready", registry.url(node, ports.prometheus)),
+            Self::Loki => format!("{}/ready", registry.url(node, ports.loki)),
+            Self::Alertmanager => format!("{}/-/ready", registry.url(node, ports.alertmanager)),
+        }
+    }
+}
+
+/// some of a node's stores, by where each says it is ready
 #[derive(Clone, Debug)]
 pub struct Stores {
     client: reqwest::Client,
@@ -125,19 +154,9 @@ pub struct Stores {
 }
 
 impl Stores {
-    pub fn of(registry: &Registry, node: &Hostname) -> Self {
-        let ports = registry.ports;
-        Self::at(vec![
-            (
-                "prometheus",
-                format!("{}/-/ready", registry.url(node, ports.prometheus)),
-            ),
-            ("loki", format!("{}/ready", registry.url(node, ports.loki))),
-            (
-                "alertmanager",
-                format!("{}/-/ready", registry.url(node, ports.alertmanager)),
-            ),
-        ])
+    pub fn of(registry: &Registry, node: &Hostname, stores: &[Store]) -> Self {
+        let ready = |store: &Store| (store.name(), store.ready(registry, node));
+        Self::at(stores.iter().map(ready).collect())
     }
 
     /// stores that say they are ready at these addresses
@@ -148,8 +167,9 @@ impl Stores {
         }
     }
 
-    /// passes when every store says it is ready within the probe's interval
-    pub async fn answer(&self) -> Result<(), String> {
+    /// what is wrong with each store that does not say it is ready within the
+    /// probe's interval
+    pub async fn troubles(&self) -> Vec<String> {
         let asked = self.ready.iter().map(|(name, url)| async move {
             let answered = self
                 .client
@@ -161,26 +181,27 @@ impl Stores {
             match answered {
                 Ok(_) => None,
                 Err(error) if error.is_status() => Some(format!(
-                    "this node's {name} is not ready ({})",
+                    "{name} is not ready ({})",
                     error
                         .status()
                         .map_or_else(String::new, |status| status.to_string())
                 )),
-                Err(_) => Some(format!("this node's {name} does not answer")),
+                Err(_) => Some(format!("{name} does not answer")),
             }
         });
-        match join_all(asked).await.into_iter().flatten().next() {
-            Some(trouble) => Err(trouble),
-            None => Ok(()),
-        }
+        join_all(asked).await.into_iter().flatten().collect()
     }
 }
 
 /// passes when tailscale finds no trouble and every store is ready
 pub async fn probe(stores: &Stores) -> Result<(), String> {
-    let (tailnet, answered) = tokio::join!(Tailnet::read(), stores.answer());
-    match tailnet {
-        None => Err("tailscale does not answer".to_owned()),
-        Some(tailnet) => tailnet.trouble().map_or(answered, Err),
-    }
+    let (tailnet, troubles) = tokio::join!(Tailnet::read(), stores.troubles());
+    let trouble = match tailnet {
+        None => Some("tailscale does not answer".to_owned()),
+        Some(tailnet) => tailnet.trouble().or_else(|| {
+            let trouble = troubles.first()?;
+            Some(format!("this node's {trouble}"))
+        }),
+    };
+    trouble.map_or(Ok(()), Err)
 }

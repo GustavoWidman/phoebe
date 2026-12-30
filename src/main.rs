@@ -25,7 +25,7 @@ use crate::web::{
     fixture::Fixture,
     live::{Live, hook, hook::PushSettings, registry::Registry},
     push::Push,
-    ready::{self, Pace, Stores},
+    ready::{self, Pace, Store, Stores},
     session::Sessions,
     signin::{Caller, Signin},
     site::{self, Access, Settings},
@@ -309,7 +309,7 @@ async fn serve(args: WebArgs) -> Result<()> {
         _ => None,
     };
     let (registry, node) = own_node(&args.fleet)?;
-    let stores = Stores::of(&registry, &node);
+    let stores = Stores::of(&registry, &node, &Store::ALL);
     let live = Live::new(registry, node);
     live.run().await;
     let site = site::router(
