@@ -401,3 +401,19 @@ fn a_count_is_of_the_level_its_word_stands_for() {
     assert_eq!(counted("level", "crit"), Level::Error);
     assert_eq!(counted("detected_level", "unknown"), Level::Info);
 }
+
+#[test]
+fn a_launchd_job_writes_to_the_file_named_after_it() {
+    for (name, unit, writes) in [
+        ("sshd.service", "sshd.service", true),
+        ("sshd.service", "sshd-session.service", false),
+        ("com.example.coeusd", "/var/log/coeusd.log", true),
+        ("coeusd", "/var/log/coeusd.err.log", true),
+        ("coeusd", "/var/log/coeusd/today.log", false),
+        ("/var/log/coeusd.log", "/var/log/coeusd.log", true),
+        ("/var/log/coeusd.log", "/var/log/logind.log", false),
+        ("backup.service", "/var/log/services.log", false),
+    ] {
+        assert_eq!(logs::writes_as(name, unit), writes, "{name} as {unit}");
+    }
+}

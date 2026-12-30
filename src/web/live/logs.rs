@@ -197,17 +197,28 @@ fn selectors(registry: &Registry, machine: &Pick, unit: &Pick) -> Vec<String> {
 fn files_named_after(units: &[&String]) -> Option<String> {
     let stems: Vec<String> = units
         .iter()
-        .filter(|unit| {
-            ![".service", ".scope", ".socket", ".timer", ".mount"]
-                .iter()
-                .any(|kind| unit.ends_with(kind))
-        })
-        .map(|unit| {
-            let name = unit.rsplit('.').next().unwrap_or(unit);
-            format!(".*/{}.*", escape_regex(name))
-        })
+        .filter_map(|unit| Some(format!(".*/{}.*", escape_regex(job(unit)?))))
         .collect();
     (!stems.is_empty()).then(|| stems.join("|"))
+}
+
+/// what a launchd job names its log file: the last part of its label. none
+/// for a unit of systemd's, or for a log file itself
+fn job(unit: &str) -> Option<&str> {
+    let systemd = [".service", ".scope", ".socket", ".timer", ".mount"];
+    let job = !unit.starts_with('/') && !systemd.iter().any(|kind| unit.ends_with(kind));
+    job.then(|| unit.rsplit('.').next().unwrap_or(unit))
+}
+
+/// whether `name`, a unit, a launchd label or a log file, is the one that
+/// writes as `unit`
+pub fn writes_as(name: &str, unit: &str) -> bool {
+    name == unit
+        || unit
+            .strip_prefix('/')
+            .and_then(|path| path.rsplit('/').next())
+            .zip(job(name))
+            .is_some_and(|(file, job)| file.starts_with(job))
 }
 
 fn holding(search: &Search) -> String {
@@ -325,14 +336,7 @@ pub fn service_of(registry: &Registry, machine: &Hostname, unit: &str) -> Option
         .iter()
         .filter(|(id, _)| id.machine == *machine)
         .find(|(id, service)| {
-            own_units(id, service).is_some_and(|own| {
-                own.iter().any(|own| {
-                    own == unit
-                        || unit.rsplit_once('/').is_some_and(|(_, file)| {
-                            file.starts_with(own.rsplit('.').next().unwrap_or(own))
-                        })
-                })
-            })
+            own_units(id, service).is_some_and(|own| own.iter().any(|own| writes_as(own, unit)))
         })
         .map(|(id, _)| id.name.clone())
 }
