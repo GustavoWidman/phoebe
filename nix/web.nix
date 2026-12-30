@@ -98,6 +98,7 @@ let
         unit = check "unit" [
           ../contract/web.json
           ../contract/push.json
+          ../contract/problems.json
           ../web/design/system.md
           ../web/scripts/design-gate.ts
           ../web/scripts/design-gate.test.ts
