@@ -11,9 +11,11 @@ mod digest;
 mod lines;
 mod logs;
 mod node;
+mod status;
 mod suggest;
 mod template;
 mod units;
+mod verdict;
 mod what;
 mod when;
 
@@ -42,6 +44,9 @@ const FLEET: &str = "/etc/phoebe/fleet.json";
 
 #[derive(Subcommand, Clone, Debug)]
 pub enum Command {
+    /// Tell what is wrong now, and how the machines and services are doing
+    Status(status::Ask),
+
     /// List the alerts that fire and those that resolved of late, or tell how
     /// one of them went
     Alerts(alerts::Ask),
@@ -84,6 +89,7 @@ pub trait Answer: Serialize {
 impl Command {
     fn common(&self) -> &Common {
         match self {
+            Self::Status(ask) => &ask.common,
             Self::Alerts(ask) => &ask.common,
             Self::Logs(ask) => &ask.common,
             Self::Digest(ask) => &ask.common,
@@ -94,7 +100,7 @@ impl Command {
     /// the stores its answer comes from
     fn stores(&self) -> &'static [Store] {
         match self {
-            Self::Alerts(_) => &[Store::Prometheus, Store::Alertmanager],
+            Self::Status(_) | Self::Alerts(_) => &[Store::Prometheus, Store::Alertmanager],
             Self::Logs(_) | Self::Digest(_) | Self::Units(_) => &[Store::Loki],
         }
     }
@@ -130,6 +136,7 @@ async fn answer(command: &Command) -> Result<(), Refusal> {
 async fn reply(command: &Command, source: &Source, zone: &TimeZone) -> Result<String, Refusal> {
     let json = command.common().json;
     Ok(match command {
+        Command::Status(ask) => shown(&status::ask(source, ask).await?, json, zone),
         Command::Alerts(ask) => shown(&alerts::ask(source, ask, zone).await?, json, zone),
         Command::Logs(ask) => shown(&logs::ask(source, ask, zone).await?, json, zone),
         Command::Digest(ask) => shown(&digest::ask(source, ask, zone).await?, json, zone),
@@ -212,6 +219,15 @@ fn cut(text: &str, most: usize) -> String {
         Some((end, _)) => format!("{}… +{}", &text[..end], text[end..].chars().count()),
         None => text.to_owned(),
     }
+}
+
+/// the word JSON has for a value that is one
+fn word(value: impl Serialize) -> String {
+    let word = serde_json::to_value(value).ok();
+    word.as_ref()
+        .and_then(|word| word.as_str())
+        .unwrap_or_default()
+        .to_owned()
 }
 
 /// `name=value`, the value in quotes where blanks would hide its end

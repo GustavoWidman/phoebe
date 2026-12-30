@@ -1,0 +1,2730 @@
+[
+  {
+    "name": "nothing",
+    "fleet": {
+      "schema": 3,
+      "served_by": "lab",
+      "nodes": [],
+      "machines": [
+        {
+          "name": "lab",
+          "os": "nixos",
+          "always_on": true,
+          "hardware": null,
+          "state": {
+            "kind": "up",
+            "since": 2,
+            "booted_at": 1,
+            "units": {
+              "active": 9,
+              "failed": []
+            },
+            "volumes": []
+          }
+        },
+        {
+          "name": "desk",
+          "os": "nixos",
+          "always_on": false,
+          "hardware": null,
+          "state": {
+            "kind": "resting",
+            "since": 3
+          }
+        },
+        {
+          "name": "unmeasured",
+          "os": "nixos",
+          "always_on": true,
+          "hardware": null,
+          "state": {
+            "kind": "up",
+            "volumes": []
+          }
+        }
+      ],
+      "services": [
+        {
+          "name": "web",
+          "machine": "lab",
+          "unit": {
+            "name": "web.service",
+            "state": "active",
+            "since": 5
+          },
+          "probes": [],
+          "heartbeat": null
+        },
+        {
+          "name": "bare",
+          "machine": "lab",
+          "unit": null,
+          "probes": [],
+          "heartbeat": null
+        }
+      ],
+      "alerts": [
+        {
+          "id": "e60893b1e7a8fde7-0",
+          "rule": "MachineDown",
+          "severity": "page",
+          "state": {
+            "kind": "resolved",
+            "at": 60
+          },
+          "starts_at": 50,
+          "machine": "lab",
+          "service": null,
+          "summary": "",
+          "seen_by": [],
+          "labels": {
+            "machine": "lab"
+          }
+        }
+      ],
+      "pulse": {
+        "at": 1000,
+        "machines": {},
+        "latency": {}
+      }
+    },
+    "machines": [
+      {
+        "health": "ok",
+        "say": "Up",
+        "since": 1
+      },
+      {
+        "health": "rest",
+        "say": "Resting",
+        "since": 3
+      },
+      {
+        "health": "ok",
+        "say": "Up",
+        "since": null
+      }
+    ],
+    "services": [
+      {
+        "health": "ok",
+        "say": "Up",
+        "since": 5,
+        "title": "web: Up"
+      },
+      {
+        "health": "ok",
+        "say": "Up",
+        "since": null,
+        "title": "bare: Up"
+      }
+    ],
+    "problems": []
+  },
+  {
+    "name": "a unit in each state, on its own, on a timer and behind a probe",
+    "fleet": {
+      "schema": 3,
+      "served_by": "lab",
+      "nodes": [],
+      "machines": [],
+      "services": [
+        {
+          "name": "web",
+          "machine": "lab",
+          "unit": {
+            "name": "web.service",
+            "state": "active",
+            "since": 5
+          },
+          "probes": [],
+          "heartbeat": null
+        },
+        {
+          "name": "job",
+          "machine": "lab",
+          "unit": {
+            "name": "job.service",
+            "state": "active",
+            "since": 5,
+            "timer": {
+              "active": true,
+              "ran_at": 4
+            }
+          },
+          "probes": [],
+          "heartbeat": null
+        },
+        {
+          "name": "halted",
+          "machine": "lab",
+          "unit": {
+            "name": "halted.service",
+            "state": "active",
+            "since": 5,
+            "timer": {
+              "active": false,
+              "ran_at": 4
+            }
+          },
+          "probes": [],
+          "heartbeat": null
+        },
+        {
+          "name": "site",
+          "machine": "lab",
+          "unit": {
+            "name": "site.service",
+            "state": "active",
+            "since": 5
+          },
+          "probes": [
+            {
+              "kind": "http",
+              "target": "https://web.example",
+              "tls": false,
+              "cert_expires_at": null,
+              "views": [
+                {
+                  "node": "altar",
+                  "ok": true
+                },
+                {
+                  "node": "lab",
+                  "ok": true
+                }
+              ]
+            }
+          ],
+          "heartbeat": null
+        },
+        {
+          "name": "web",
+          "machine": "lab",
+          "unit": {
+            "name": "web.service",
+            "state": "activating",
+            "since": 5
+          },
+          "probes": [],
+          "heartbeat": null
+        },
+        {
+          "name": "job",
+          "machine": "lab",
+          "unit": {
+            "name": "job.service",
+            "state": "activating",
+            "since": 5,
+            "timer": {
+              "active": true,
+              "ran_at": 4
+            }
+          },
+          "probes": [],
+          "heartbeat": null
+        },
+        {
+          "name": "halted",
+          "machine": "lab",
+          "unit": {
+            "name": "halted.service",
+            "state": "activating",
+            "since": 5,
+            "timer": {
+              "active": false,
+              "ran_at": 4
+            }
+          },
+          "probes": [],
+          "heartbeat": null
+        },
+        {
+          "name": "site",
+          "machine": "lab",
+          "unit": {
+            "name": "site.service",
+            "state": "activating",
+            "since": 5
+          },
+          "probes": [
+            {
+              "kind": "http",
+              "target": "https://web.example",
+              "tls": false,
+              "cert_expires_at": null,
+              "views": [
+                {
+                  "node": "altar",
+                  "ok": true
+                },
+                {
+                  "node": "lab",
+                  "ok": true
+                }
+              ]
+            }
+          ],
+          "heartbeat": null
+        },
+        {
+          "name": "web",
+          "machine": "lab",
+          "unit": {
+            "name": "web.service",
+            "state": "inactive",
+            "since": 5
+          },
+          "probes": [],
+          "heartbeat": null
+        },
+        {
+          "name": "job",
+          "machine": "lab",
+          "unit": {
+            "name": "job.service",
+            "state": "inactive",
+            "since": 5,
+            "timer": {
+              "active": true,
+              "ran_at": 4
+            }
+          },
+          "probes": [],
+          "heartbeat": null
+        },
+        {
+          "name": "halted",
+          "machine": "lab",
+          "unit": {
+            "name": "halted.service",
+            "state": "inactive",
+            "since": 5,
+            "timer": {
+              "active": false,
+              "ran_at": 4
+            }
+          },
+          "probes": [],
+          "heartbeat": null
+        },
+        {
+          "name": "site",
+          "machine": "lab",
+          "unit": {
+            "name": "site.service",
+            "state": "inactive",
+            "since": 5
+          },
+          "probes": [
+            {
+              "kind": "http",
+              "target": "https://web.example",
+              "tls": false,
+              "cert_expires_at": null,
+              "views": [
+                {
+                  "node": "altar",
+                  "ok": true
+                },
+                {
+                  "node": "lab",
+                  "ok": true
+                }
+              ]
+            }
+          ],
+          "heartbeat": null
+        },
+        {
+          "name": "web",
+          "machine": "lab",
+          "unit": {
+            "name": "web.service",
+            "state": "failed",
+            "since": 5
+          },
+          "probes": [],
+          "heartbeat": null
+        },
+        {
+          "name": "job",
+          "machine": "lab",
+          "unit": {
+            "name": "job.service",
+            "state": "failed",
+            "since": 5,
+            "timer": {
+              "active": true,
+              "ran_at": 4
+            }
+          },
+          "probes": [],
+          "heartbeat": null
+        },
+        {
+          "name": "halted",
+          "machine": "lab",
+          "unit": {
+            "name": "halted.service",
+            "state": "failed",
+            "since": 5,
+            "timer": {
+              "active": false,
+              "ran_at": 4
+            }
+          },
+          "probes": [],
+          "heartbeat": null
+        },
+        {
+          "name": "site",
+          "machine": "lab",
+          "unit": {
+            "name": "site.service",
+            "state": "failed",
+            "since": 5
+          },
+          "probes": [
+            {
+              "kind": "http",
+              "target": "https://web.example",
+              "tls": false,
+              "cert_expires_at": null,
+              "views": [
+                {
+                  "node": "altar",
+                  "ok": true
+                },
+                {
+                  "node": "lab",
+                  "ok": true
+                }
+              ]
+            }
+          ],
+          "heartbeat": null
+        },
+        {
+          "name": "web",
+          "machine": "lab",
+          "unit": {
+            "name": "web.service",
+            "state": "unknown",
+            "since": 5
+          },
+          "probes": [],
+          "heartbeat": null
+        },
+        {
+          "name": "job",
+          "machine": "lab",
+          "unit": {
+            "name": "job.service",
+            "state": "unknown",
+            "since": 5,
+            "timer": {
+              "active": true,
+              "ran_at": 4
+            }
+          },
+          "probes": [],
+          "heartbeat": null
+        },
+        {
+          "name": "halted",
+          "machine": "lab",
+          "unit": {
+            "name": "halted.service",
+            "state": "unknown",
+            "since": 5,
+            "timer": {
+              "active": false,
+              "ran_at": 4
+            }
+          },
+          "probes": [],
+          "heartbeat": null
+        },
+        {
+          "name": "site",
+          "machine": "lab",
+          "unit": {
+            "name": "site.service",
+            "state": "unknown",
+            "since": 5
+          },
+          "probes": [
+            {
+              "kind": "http",
+              "target": "https://web.example",
+              "tls": false,
+              "cert_expires_at": null,
+              "views": [
+                {
+                  "node": "altar",
+                  "ok": true
+                },
+                {
+                  "node": "lab",
+                  "ok": true
+                }
+              ]
+            }
+          ],
+          "heartbeat": null
+        }
+      ],
+      "alerts": [],
+      "pulse": {
+        "at": 1000,
+        "machines": {},
+        "latency": {}
+      }
+    },
+    "machines": [],
+    "services": [
+      {
+        "health": "ok",
+        "say": "Up",
+        "since": 5,
+        "title": "web: Up"
+      },
+      {
+        "health": "ok",
+        "say": "Up",
+        "since": 5,
+        "title": "job: Up"
+      },
+      {
+        "health": "ok",
+        "say": "Up",
+        "since": 5,
+        "title": "halted: Up"
+      },
+      {
+        "health": "ok",
+        "say": "Up",
+        "since": 5,
+        "title": "site: Up"
+      },
+      {
+        "health": "warn",
+        "say": "Its unit is starting",
+        "since": 5,
+        "title": "web is starting"
+      },
+      {
+        "health": "ok",
+        "say": "Running",
+        "since": 5,
+        "title": "job: Running"
+      },
+      {
+        "health": "ok",
+        "say": "Running",
+        "since": 5,
+        "title": "halted: Running"
+      },
+      {
+        "health": "warn",
+        "say": "Its unit is starting",
+        "since": 5,
+        "title": "site is starting"
+      },
+      {
+        "health": "warn",
+        "say": "Its unit is stopped",
+        "since": 5,
+        "title": "web is stopped"
+      },
+      {
+        "health": "ok",
+        "say": "Waiting for its next run",
+        "since": 5,
+        "title": "job: Waiting for its next run"
+      },
+      {
+        "health": "warn",
+        "say": "Its timer is stopped",
+        "since": 5,
+        "title": "The timer of halted is stopped"
+      },
+      {
+        "health": "ok",
+        "say": "Up",
+        "since": null,
+        "title": "site: Up"
+      },
+      {
+        "health": "bad",
+        "say": "Its unit failed",
+        "since": 5,
+        "title": "web failed"
+      },
+      {
+        "health": "bad",
+        "say": "Its unit failed",
+        "since": 5,
+        "title": "job failed"
+      },
+      {
+        "health": "bad",
+        "say": "Its unit failed",
+        "since": 5,
+        "title": "halted failed"
+      },
+      {
+        "health": "bad",
+        "say": "Its unit failed",
+        "since": 5,
+        "title": "site failed"
+      },
+      {
+        "health": "unknown",
+        "say": "Its machine does not answer",
+        "since": null,
+        "title": "web: Its machine does not answer"
+      },
+      {
+        "health": "unknown",
+        "say": "Its machine does not answer",
+        "since": null,
+        "title": "job: Its machine does not answer"
+      },
+      {
+        "health": "unknown",
+        "say": "Its machine does not answer",
+        "since": null,
+        "title": "halted: Its machine does not answer"
+      },
+      {
+        "health": "ok",
+        "say": "Up",
+        "since": null,
+        "title": "site: Up"
+      }
+    ],
+    "problems": [
+      {
+        "health": "bad",
+        "title": "web failed",
+        "where": "lab",
+        "since": 5
+      },
+      {
+        "health": "bad",
+        "title": "job failed",
+        "where": "lab",
+        "since": 5
+      },
+      {
+        "health": "bad",
+        "title": "halted failed",
+        "where": "lab",
+        "since": 5
+      },
+      {
+        "health": "bad",
+        "title": "site failed",
+        "where": "lab",
+        "since": 5
+      },
+      {
+        "health": "warn",
+        "title": "web is starting",
+        "where": "lab",
+        "since": 5
+      },
+      {
+        "health": "warn",
+        "title": "site is starting",
+        "where": "lab",
+        "since": 5
+      },
+      {
+        "health": "warn",
+        "title": "web is stopped",
+        "where": "lab",
+        "since": 5
+      },
+      {
+        "health": "warn",
+        "title": "The timer of halted is stopped",
+        "where": "lab",
+        "since": 5
+      }
+    ]
+  },
+  {
+    "name": "a heartbeat in each state, with a unit and without",
+    "fleet": {
+      "schema": 3,
+      "served_by": "lab",
+      "nodes": [],
+      "machines": [],
+      "services": [
+        {
+          "name": "backup",
+          "machine": "lab",
+          "unit": null,
+          "probes": [],
+          "heartbeat": {
+            "metric": "healthy",
+            "within_ms": 60000,
+            "state": "fresh",
+            "healthy_at": 7
+          }
+        },
+        {
+          "name": "sync",
+          "machine": "lab",
+          "unit": {
+            "name": "sync.service",
+            "state": "active",
+            "since": 5
+          },
+          "probes": [],
+          "heartbeat": {
+            "metric": "healthy",
+            "within_ms": 60000,
+            "state": "fresh",
+            "healthy_at": 7
+          }
+        },
+        {
+          "name": "site",
+          "machine": "lab",
+          "unit": null,
+          "probes": [
+            {
+              "kind": "http",
+              "target": "https://web.example",
+              "tls": false,
+              "cert_expires_at": null,
+              "views": [
+                {
+                  "node": "altar",
+                  "ok": true
+                },
+                {
+                  "node": "lab",
+                  "ok": true
+                }
+              ]
+            }
+          ],
+          "heartbeat": {
+            "metric": "healthy",
+            "within_ms": 60000,
+            "state": "fresh",
+            "healthy_at": 7
+          }
+        },
+        {
+          "name": "backup",
+          "machine": "lab",
+          "unit": null,
+          "probes": [],
+          "heartbeat": {
+            "metric": "healthy",
+            "within_ms": 60000,
+            "state": "late",
+            "healthy_at": 7
+          }
+        },
+        {
+          "name": "sync",
+          "machine": "lab",
+          "unit": {
+            "name": "sync.service",
+            "state": "active",
+            "since": 5
+          },
+          "probes": [],
+          "heartbeat": {
+            "metric": "healthy",
+            "within_ms": 60000,
+            "state": "late",
+            "healthy_at": 7
+          }
+        },
+        {
+          "name": "site",
+          "machine": "lab",
+          "unit": null,
+          "probes": [
+            {
+              "kind": "http",
+              "target": "https://web.example",
+              "tls": false,
+              "cert_expires_at": null,
+              "views": [
+                {
+                  "node": "altar",
+                  "ok": true
+                },
+                {
+                  "node": "lab",
+                  "ok": true
+                }
+              ]
+            }
+          ],
+          "heartbeat": {
+            "metric": "healthy",
+            "within_ms": 60000,
+            "state": "late",
+            "healthy_at": 7
+          }
+        },
+        {
+          "name": "backup",
+          "machine": "lab",
+          "unit": null,
+          "probes": [],
+          "heartbeat": {
+            "metric": "healthy",
+            "within_ms": 60000,
+            "state": "missing",
+            "healthy_at": null
+          }
+        },
+        {
+          "name": "sync",
+          "machine": "lab",
+          "unit": {
+            "name": "sync.service",
+            "state": "active",
+            "since": 5
+          },
+          "probes": [],
+          "heartbeat": {
+            "metric": "healthy",
+            "within_ms": 60000,
+            "state": "missing",
+            "healthy_at": null
+          }
+        },
+        {
+          "name": "site",
+          "machine": "lab",
+          "unit": null,
+          "probes": [
+            {
+              "kind": "http",
+              "target": "https://web.example",
+              "tls": false,
+              "cert_expires_at": null,
+              "views": [
+                {
+                  "node": "altar",
+                  "ok": true
+                },
+                {
+                  "node": "lab",
+                  "ok": true
+                }
+              ]
+            }
+          ],
+          "heartbeat": {
+            "metric": "healthy",
+            "within_ms": 60000,
+            "state": "missing",
+            "healthy_at": null
+          }
+        },
+        {
+          "name": "backup",
+          "machine": "lab",
+          "unit": null,
+          "probes": [],
+          "heartbeat": {
+            "metric": "healthy",
+            "within_ms": 60000,
+            "state": "unknown",
+            "healthy_at": 7
+          }
+        },
+        {
+          "name": "sync",
+          "machine": "lab",
+          "unit": {
+            "name": "sync.service",
+            "state": "active",
+            "since": 5
+          },
+          "probes": [],
+          "heartbeat": {
+            "metric": "healthy",
+            "within_ms": 60000,
+            "state": "unknown",
+            "healthy_at": 7
+          }
+        },
+        {
+          "name": "site",
+          "machine": "lab",
+          "unit": null,
+          "probes": [
+            {
+              "kind": "http",
+              "target": "https://web.example",
+              "tls": false,
+              "cert_expires_at": null,
+              "views": [
+                {
+                  "node": "altar",
+                  "ok": true
+                },
+                {
+                  "node": "lab",
+                  "ok": true
+                }
+              ]
+            }
+          ],
+          "heartbeat": {
+            "metric": "healthy",
+            "within_ms": 60000,
+            "state": "unknown",
+            "healthy_at": 7
+          }
+        }
+      ],
+      "alerts": [],
+      "pulse": {
+        "at": 1000,
+        "machines": {},
+        "latency": {}
+      }
+    },
+    "machines": [],
+    "services": [
+      {
+        "health": "ok",
+        "say": "Up",
+        "since": null,
+        "title": "backup: Up"
+      },
+      {
+        "health": "ok",
+        "say": "Up",
+        "since": 5,
+        "title": "sync: Up"
+      },
+      {
+        "health": "ok",
+        "say": "Up",
+        "since": null,
+        "title": "site: Up"
+      },
+      {
+        "health": "bad",
+        "say": "Its heartbeat is late",
+        "since": 7,
+        "title": "backup has gone quiet"
+      },
+      {
+        "health": "bad",
+        "say": "Its heartbeat is late",
+        "since": 7,
+        "title": "sync has gone quiet"
+      },
+      {
+        "health": "bad",
+        "say": "Its heartbeat is late",
+        "since": 7,
+        "title": "site has gone quiet"
+      },
+      {
+        "health": "bad",
+        "say": "It sends no heartbeat",
+        "since": null,
+        "title": "backup has gone quiet"
+      },
+      {
+        "health": "bad",
+        "say": "It sends no heartbeat",
+        "since": null,
+        "title": "sync has gone quiet"
+      },
+      {
+        "health": "bad",
+        "say": "It sends no heartbeat",
+        "since": null,
+        "title": "site has gone quiet"
+      },
+      {
+        "health": "unknown",
+        "say": "Its machine does not answer",
+        "since": null,
+        "title": "backup: Its machine does not answer"
+      },
+      {
+        "health": "ok",
+        "say": "Up",
+        "since": 5,
+        "title": "sync: Up"
+      },
+      {
+        "health": "ok",
+        "say": "Up",
+        "since": null,
+        "title": "site: Up"
+      }
+    ],
+    "problems": [
+      {
+        "health": "bad",
+        "title": "backup has gone quiet",
+        "where": "lab",
+        "since": 7
+      },
+      {
+        "health": "bad",
+        "title": "sync has gone quiet",
+        "where": "lab",
+        "since": 7
+      },
+      {
+        "health": "bad",
+        "title": "site has gone quiet",
+        "where": "lab",
+        "since": 7
+      },
+      {
+        "health": "bad",
+        "title": "backup has gone quiet",
+        "where": "lab",
+        "since": null
+      },
+      {
+        "health": "bad",
+        "title": "sync has gone quiet",
+        "where": "lab",
+        "since": null
+      },
+      {
+        "health": "bad",
+        "title": "site has gone quiet",
+        "where": "lab",
+        "since": null
+      }
+    ]
+  },
+  {
+    "name": "probes that nodes fail",
+    "fleet": {
+      "schema": 3,
+      "served_by": "lab",
+      "nodes": [],
+      "machines": [],
+      "services": [
+        {
+          "name": "one",
+          "machine": "lab",
+          "unit": null,
+          "probes": [
+            {
+              "kind": "http",
+              "target": "https://web.example",
+              "tls": false,
+              "cert_expires_at": null,
+              "views": [
+                {
+                  "node": "altar",
+                  "ok": true
+                },
+                {
+                  "node": "lab",
+                  "ok": false,
+                  "since": 20
+                }
+              ]
+            }
+          ],
+          "heartbeat": null
+        },
+        {
+          "name": "most",
+          "machine": "lab",
+          "unit": null,
+          "probes": [
+            {
+              "kind": "http",
+              "target": "https://web.example",
+              "tls": false,
+              "cert_expires_at": null,
+              "views": [
+                {
+                  "node": "altar",
+                  "ok": false,
+                  "since": 12
+                },
+                {
+                  "node": "east",
+                  "ok": false
+                },
+                {
+                  "node": "lab",
+                  "ok": true,
+                  "since": 3
+                },
+                {
+                  "node": "west",
+                  "ok": false,
+                  "since": 11
+                }
+              ]
+            }
+          ],
+          "heartbeat": null
+        },
+        {
+          "name": "all",
+          "machine": "lab",
+          "unit": null,
+          "probes": [
+            {
+              "kind": "http",
+              "target": "https://web.example",
+              "tls": false,
+              "cert_expires_at": null,
+              "views": [
+                {
+                  "node": "altar",
+                  "ok": false
+                },
+                {
+                  "node": "lab",
+                  "ok": false
+                }
+              ]
+            }
+          ],
+          "heartbeat": null
+        },
+        {
+          "name": "half",
+          "machine": "lab",
+          "unit": null,
+          "probes": [
+            {
+              "kind": "http",
+              "target": "https://web.example",
+              "tls": false,
+              "cert_expires_at": null,
+              "views": [
+                {
+                  "node": "altar",
+                  "ok": true
+                },
+                {
+                  "node": "lab",
+                  "ok": false,
+                  "since": 9
+                }
+              ]
+            },
+            {
+              "kind": "http",
+              "target": "https://web.example",
+              "tls": false,
+              "cert_expires_at": null,
+              "views": [
+                {
+                  "node": "altar",
+                  "ok": false,
+                  "since": 8
+                },
+                {
+                  "node": "lab",
+                  "ok": false,
+                  "since": 6
+                }
+              ]
+            }
+          ],
+          "heartbeat": null
+        },
+        {
+          "name": "unseen",
+          "machine": "lab",
+          "unit": null,
+          "probes": [
+            {
+              "kind": "http",
+              "target": "https://web.example",
+              "tls": false,
+              "cert_expires_at": null,
+              "views": []
+            }
+          ],
+          "heartbeat": null
+        },
+        {
+          "name": "both",
+          "machine": "lab",
+          "unit": null,
+          "probes": [
+            {
+              "kind": "http",
+              "target": "https://web.example",
+              "tls": false,
+              "cert_expires_at": null,
+              "views": [
+                {
+                  "node": "altar",
+                  "ok": false,
+                  "since": 1
+                }
+              ]
+            }
+          ],
+          "heartbeat": {
+            "metric": "healthy",
+            "within_ms": 60000,
+            "state": "late",
+            "healthy_at": 7
+          }
+        }
+      ],
+      "alerts": [],
+      "pulse": {
+        "at": 1000,
+        "machines": {},
+        "latency": {}
+      }
+    },
+    "machines": [],
+    "services": [
+      {
+        "health": "warn",
+        "say": "lab cannot reach it",
+        "since": 20,
+        "title": "lab cannot reach one"
+      },
+      {
+        "health": "warn",
+        "say": "altar, east and west cannot reach it",
+        "since": 11,
+        "title": "altar, east and west cannot reach most"
+      },
+      {
+        "health": "bad",
+        "say": "No node reaches it",
+        "since": null,
+        "title": "No node reaches all"
+      },
+      {
+        "health": "bad",
+        "say": "No node reaches it",
+        "since": 8,
+        "title": "No node reaches half"
+      },
+      {
+        "health": "ok",
+        "say": "Up",
+        "since": null,
+        "title": "unseen: Up"
+      },
+      {
+        "health": "bad",
+        "say": "No node reaches it",
+        "since": 1,
+        "title": "No node reaches both"
+      }
+    ],
+    "problems": [
+      {
+        "health": "bad",
+        "title": "No node reaches half",
+        "where": "lab",
+        "since": 8
+      },
+      {
+        "health": "bad",
+        "title": "No node reaches both",
+        "where": "lab",
+        "since": 1
+      },
+      {
+        "health": "bad",
+        "title": "No node reaches all",
+        "where": "lab",
+        "since": null
+      },
+      {
+        "health": "warn",
+        "title": "lab cannot reach one",
+        "where": null,
+        "since": 20
+      },
+      {
+        "health": "warn",
+        "title": "altar, east and west cannot reach most",
+        "where": "lab",
+        "since": 11
+      }
+    ]
+  },
+  {
+    "name": "a machine that is down, before its alert",
+    "fleet": {
+      "schema": 3,
+      "served_by": "lab",
+      "nodes": [],
+      "machines": [
+        {
+          "name": "lab",
+          "os": "nixos",
+          "always_on": true,
+          "hardware": null,
+          "state": {
+            "kind": "down",
+            "since": 40
+          }
+        }
+      ],
+      "services": [
+        {
+          "name": "web",
+          "machine": "lab",
+          "unit": null,
+          "probes": [
+            {
+              "kind": "http",
+              "target": "https://web.example",
+              "tls": false,
+              "cert_expires_at": null,
+              "views": [
+                {
+                  "node": "altar",
+                  "ok": false,
+                  "since": 41
+                }
+              ]
+            }
+          ],
+          "heartbeat": null
+        },
+        {
+          "name": "half",
+          "machine": "lab",
+          "unit": null,
+          "probes": [
+            {
+              "kind": "http",
+              "target": "https://web.example",
+              "tls": false,
+              "cert_expires_at": null,
+              "views": [
+                {
+                  "node": "altar",
+                  "ok": false,
+                  "since": 42
+                },
+                {
+                  "node": "east",
+                  "ok": true
+                }
+              ]
+            }
+          ],
+          "heartbeat": null
+        },
+        {
+          "name": "job",
+          "machine": "lab",
+          "unit": {
+            "name": "job.service",
+            "state": "unknown",
+            "since": 5
+          },
+          "probes": [],
+          "heartbeat": null
+        }
+      ],
+      "alerts": [],
+      "pulse": {
+        "at": 1000,
+        "machines": {},
+        "latency": {}
+      }
+    },
+    "machines": [
+      {
+        "health": "bad",
+        "say": "Down",
+        "since": 40
+      }
+    ],
+    "services": [
+      {
+        "health": "bad",
+        "say": "No node reaches it",
+        "since": 41,
+        "title": "No node reaches web"
+      },
+      {
+        "health": "warn",
+        "say": "altar cannot reach it",
+        "since": 42,
+        "title": "altar cannot reach half"
+      },
+      {
+        "health": "unknown",
+        "say": "Its machine does not answer",
+        "since": null,
+        "title": "job: Its machine does not answer"
+      }
+    ],
+    "problems": [
+      {
+        "health": "bad",
+        "title": "lab is down",
+        "where": null,
+        "since": 40
+      },
+      {
+        "health": "warn",
+        "title": "altar cannot reach half",
+        "where": "lab",
+        "since": 42
+      }
+    ]
+  },
+  {
+    "name": "a machine that is down, and its alert",
+    "fleet": {
+      "schema": 3,
+      "served_by": "lab",
+      "nodes": [],
+      "machines": [
+        {
+          "name": "lab",
+          "os": "nixos",
+          "always_on": true,
+          "hardware": null,
+          "state": {
+            "kind": "down"
+          }
+        },
+        {
+          "name": "altar",
+          "os": "nixos",
+          "always_on": true,
+          "hardware": null,
+          "state": {
+            "kind": "down"
+          }
+        }
+      ],
+      "services": [],
+      "alerts": [
+        {
+          "id": "e60893b1e7a8fde7-0",
+          "rule": "MachineDown",
+          "severity": "page",
+          "state": {
+            "kind": "firing"
+          },
+          "starts_at": 50,
+          "machine": "lab",
+          "service": null,
+          "summary": "",
+          "seen_by": [],
+          "labels": {
+            "machine": "lab"
+          }
+        }
+      ],
+      "pulse": {
+        "at": 1000,
+        "machines": {},
+        "latency": {}
+      }
+    },
+    "machines": [
+      {
+        "health": "bad",
+        "say": "Down",
+        "since": null
+      },
+      {
+        "health": "bad",
+        "say": "Down",
+        "since": null
+      }
+    ],
+    "services": [],
+    "problems": [
+      {
+        "health": "bad",
+        "title": "lab is down",
+        "where": null,
+        "since": 50
+      },
+      {
+        "health": "bad",
+        "title": "altar is down",
+        "where": null,
+        "since": null
+      }
+    ]
+  },
+  {
+    "name": "units that failed, with an alert, as a service and neither",
+    "fleet": {
+      "schema": 3,
+      "served_by": "lab",
+      "nodes": [],
+      "machines": [
+        {
+          "name": "lab",
+          "os": "nixos",
+          "always_on": true,
+          "hardware": null,
+          "state": {
+            "kind": "up",
+            "since": 2,
+            "booted_at": 1,
+            "units": {
+              "active": 9,
+              "failed": [
+                {
+                  "name": "told.service",
+                  "since": 30
+                },
+                {
+                  "name": "web.service",
+                  "since": 31
+                },
+                {
+                  "name": "backup.service"
+                }
+              ]
+            },
+            "volumes": []
+          }
+        },
+        {
+          "name": "altar",
+          "os": "nixos",
+          "always_on": true,
+          "hardware": null,
+          "state": {
+            "kind": "up",
+            "since": 2,
+            "booted_at": 1,
+            "units": {
+              "active": 9,
+              "failed": [
+                {
+                  "name": "told.service",
+                  "since": 32
+                }
+              ]
+            },
+            "volumes": []
+          }
+        }
+      ],
+      "services": [
+        {
+          "name": "web",
+          "machine": "lab",
+          "unit": {
+            "name": "web.service",
+            "state": "failed",
+            "since": 5
+          },
+          "probes": [],
+          "heartbeat": null
+        }
+      ],
+      "alerts": [
+        {
+          "id": "40c130d5a5733eca-0",
+          "rule": "UnitFailed",
+          "severity": "info",
+          "state": {
+            "kind": "firing"
+          },
+          "starts_at": 33,
+          "machine": "lab",
+          "service": null,
+          "summary": "",
+          "seen_by": [],
+          "labels": {
+            "machine": "lab",
+            "name": "told.service"
+          }
+        }
+      ],
+      "pulse": {
+        "at": 1000,
+        "machines": {},
+        "latency": {}
+      }
+    },
+    "machines": [
+      {
+        "health": "warn",
+        "say": "3 failed units",
+        "since": 30
+      },
+      {
+        "health": "warn",
+        "say": "told.service failed",
+        "since": 32
+      }
+    ],
+    "services": [
+      {
+        "health": "bad",
+        "say": "Its unit failed",
+        "since": 5,
+        "title": "web failed"
+      }
+    ],
+    "problems": [
+      {
+        "health": "bad",
+        "title": "web failed",
+        "where": "lab",
+        "since": 5
+      },
+      {
+        "health": "warn",
+        "title": "told.service failed",
+        "where": "lab",
+        "since": 33
+      },
+      {
+        "health": "warn",
+        "title": "told.service failed",
+        "where": "altar",
+        "since": 32
+      },
+      {
+        "health": "warn",
+        "title": "backup.service failed",
+        "where": "lab",
+        "since": null
+      }
+    ]
+  },
+  {
+    "name": "a service whose alert says it, on that machine alone",
+    "fleet": {
+      "schema": 3,
+      "served_by": "lab",
+      "nodes": [],
+      "machines": [],
+      "services": [
+        {
+          "name": "web",
+          "machine": "lab",
+          "unit": {
+            "name": "web.service",
+            "state": "failed",
+            "since": 5
+          },
+          "probes": [],
+          "heartbeat": null
+        },
+        {
+          "name": "web",
+          "machine": "altar",
+          "unit": {
+            "name": "web.service",
+            "state": "failed",
+            "since": 5
+          },
+          "probes": [],
+          "heartbeat": null
+        }
+      ],
+      "alerts": [
+        {
+          "id": "ad1f0a90118bea10-0",
+          "rule": "ServiceUnreachable",
+          "severity": "page",
+          "state": {
+            "kind": "firing"
+          },
+          "starts_at": 70,
+          "machine": "lab",
+          "service": {
+            "name": "web",
+            "machine": "lab"
+          },
+          "summary": "",
+          "seen_by": [],
+          "labels": {
+            "machine": "lab",
+            "service": "web"
+          }
+        }
+      ],
+      "pulse": {
+        "at": 1000,
+        "machines": {},
+        "latency": {}
+      }
+    },
+    "machines": [],
+    "services": [
+      {
+        "health": "bad",
+        "say": "Its unit failed",
+        "since": 5,
+        "title": "web failed"
+      },
+      {
+        "health": "bad",
+        "say": "Its unit failed",
+        "since": 5,
+        "title": "web failed"
+      }
+    ],
+    "problems": [
+      {
+        "health": "bad",
+        "title": "web cannot be reached",
+        "where": "lab",
+        "since": 70
+      },
+      {
+        "health": "bad",
+        "title": "web failed",
+        "where": "altar",
+        "since": 5
+      }
+    ]
+  },
+  {
+    "name": "an alert that fires twice for one thing",
+    "fleet": {
+      "schema": 3,
+      "served_by": "lab",
+      "nodes": [],
+      "machines": [],
+      "services": [],
+      "alerts": [
+        {
+          "id": "2f722009fc419c44-0",
+          "rule": "ServiceUnreachable",
+          "severity": "page",
+          "state": {
+            "kind": "firing"
+          },
+          "starts_at": 70,
+          "machine": "lab",
+          "service": {
+            "name": "web",
+            "machine": "lab"
+          },
+          "summary": "",
+          "seen_by": [],
+          "labels": {
+            "kind": "http",
+            "machine": "lab",
+            "service": "web"
+          }
+        },
+        {
+          "id": "2ffe6ccd38cc2909-0",
+          "rule": "ServiceUnreachable",
+          "severity": "page",
+          "state": {
+            "kind": "firing"
+          },
+          "starts_at": 70,
+          "machine": "lab",
+          "service": {
+            "name": "web",
+            "machine": "lab"
+          },
+          "summary": "",
+          "seen_by": [],
+          "labels": {
+            "kind": "tcp",
+            "machine": "lab",
+            "service": "web"
+          }
+        }
+      ],
+      "pulse": {
+        "at": 1000,
+        "machines": {},
+        "latency": {}
+      }
+    },
+    "machines": [],
+    "services": [],
+    "problems": [
+      {
+        "health": "bad",
+        "title": "web cannot be reached",
+        "where": "lab",
+        "since": 70
+      }
+    ]
+  },
+  {
+    "name": "every rule, with what it is about and without",
+    "fleet": {
+      "schema": 3,
+      "served_by": "lab",
+      "nodes": [],
+      "machines": [],
+      "services": [],
+      "alerts": [
+        {
+          "id": "3afe3d49119bd66d-0",
+          "rule": "UnitFailed",
+          "severity": "page",
+          "state": {
+            "kind": "firing"
+          },
+          "starts_at": 100,
+          "machine": "lab",
+          "service": null,
+          "summary": "",
+          "seen_by": [],
+          "labels": {
+            "machine": "lab",
+            "name": "web.service"
+          }
+        },
+        {
+          "id": "e60893b1e7a8fde7-0",
+          "rule": "UnitFailed",
+          "severity": "info",
+          "state": {
+            "kind": "firing"
+          },
+          "starts_at": 100,
+          "machine": "lab",
+          "service": null,
+          "summary": "",
+          "seen_by": [],
+          "labels": {
+            "machine": "lab"
+          }
+        },
+        {
+          "id": "317867fe9b822b3c-0",
+          "rule": "UnitFailed",
+          "severity": "info",
+          "state": {
+            "kind": "firing"
+          },
+          "starts_at": 100,
+          "machine": null,
+          "service": null,
+          "summary": "",
+          "seen_by": [],
+          "labels": {
+            "kind": "UnitFailed"
+          }
+        },
+        {
+          "id": "30b4cbf1ba5a679f-0",
+          "rule": "UnitFailed",
+          "severity": "info",
+          "state": {
+            "kind": "firing"
+          },
+          "starts_at": 100,
+          "machine": null,
+          "service": null,
+          "summary": "",
+          "seen_by": [],
+          "labels": {
+            "name": "web.service"
+          }
+        },
+        {
+          "id": "bf87968262aa03e4-0",
+          "rule": "MachineDown",
+          "severity": "page",
+          "state": {
+            "kind": "firing"
+          },
+          "starts_at": 101,
+          "machine": "lab",
+          "service": null,
+          "summary": "",
+          "seen_by": [],
+          "labels": {
+            "kind": "MachineDown",
+            "machine": "lab"
+          }
+        },
+        {
+          "id": "e60893b1e7a8fde7-0",
+          "rule": "MachineDown",
+          "severity": "info",
+          "state": {
+            "kind": "firing"
+          },
+          "starts_at": 101,
+          "machine": "lab",
+          "service": null,
+          "summary": "",
+          "seen_by": [],
+          "labels": {
+            "machine": "lab"
+          }
+        },
+        {
+          "id": "97df6cf262cd9822-0",
+          "rule": "MachineDown",
+          "severity": "info",
+          "state": {
+            "kind": "firing"
+          },
+          "starts_at": 101,
+          "machine": null,
+          "service": null,
+          "summary": "",
+          "seen_by": [],
+          "labels": {
+            "kind": "MachineDown"
+          }
+        },
+        {
+          "id": "97df6cf262cd9822-0",
+          "rule": "MachineDown",
+          "severity": "info",
+          "state": {
+            "kind": "firing"
+          },
+          "starts_at": 101,
+          "machine": null,
+          "service": null,
+          "summary": "",
+          "seen_by": [],
+          "labels": {
+            "kind": "MachineDown"
+          }
+        },
+        {
+          "id": "ad1f0a90118bea10-0",
+          "rule": "ServiceUnreachable",
+          "severity": "page",
+          "state": {
+            "kind": "firing"
+          },
+          "starts_at": 102,
+          "machine": "lab",
+          "service": {
+            "name": "web",
+            "machine": "lab"
+          },
+          "summary": "",
+          "seen_by": [],
+          "labels": {
+            "machine": "lab",
+            "service": "web"
+          }
+        },
+        {
+          "id": "e60893b1e7a8fde7-0",
+          "rule": "ServiceUnreachable",
+          "severity": "info",
+          "state": {
+            "kind": "firing"
+          },
+          "starts_at": 102,
+          "machine": "lab",
+          "service": null,
+          "summary": "",
+          "seen_by": [],
+          "labels": {
+            "machine": "lab"
+          }
+        },
+        {
+          "id": "67800beb561009f0-0",
+          "rule": "ServiceUnreachable",
+          "severity": "info",
+          "state": {
+            "kind": "firing"
+          },
+          "starts_at": 102,
+          "machine": null,
+          "service": null,
+          "summary": "",
+          "seen_by": [],
+          "labels": {
+            "kind": "ServiceUnreachable"
+          }
+        },
+        {
+          "id": "01c3fe0990be4e4e-0",
+          "rule": "ServiceUnreachable",
+          "severity": "info",
+          "state": {
+            "kind": "firing"
+          },
+          "starts_at": 102,
+          "machine": null,
+          "service": null,
+          "summary": "",
+          "seen_by": [],
+          "labels": {
+            "service": "web"
+          }
+        },
+        {
+          "id": "0cfd9785d8fda454-0",
+          "rule": "CertExpiring",
+          "severity": "page",
+          "state": {
+            "kind": "firing"
+          },
+          "starts_at": 103,
+          "machine": "lab",
+          "service": null,
+          "summary": "",
+          "seen_by": [],
+          "labels": {
+            "machine": "lab",
+            "target": "https://web.example:8443/health?deep"
+          }
+        },
+        {
+          "id": "e60893b1e7a8fde7-0",
+          "rule": "CertExpiring",
+          "severity": "info",
+          "state": {
+            "kind": "firing"
+          },
+          "starts_at": 103,
+          "machine": "lab",
+          "service": null,
+          "summary": "",
+          "seen_by": [],
+          "labels": {
+            "machine": "lab"
+          }
+        },
+        {
+          "id": "a480b1c0069bdadf-0",
+          "rule": "CertExpiring",
+          "severity": "info",
+          "state": {
+            "kind": "firing"
+          },
+          "starts_at": 103,
+          "machine": null,
+          "service": null,
+          "summary": "",
+          "seen_by": [],
+          "labels": {
+            "kind": "CertExpiring"
+          }
+        },
+        {
+          "id": "f8f9842a9e759026-0",
+          "rule": "CertExpiring",
+          "severity": "info",
+          "state": {
+            "kind": "firing"
+          },
+          "starts_at": 103,
+          "machine": null,
+          "service": null,
+          "summary": "",
+          "seen_by": [],
+          "labels": {
+            "target": "https://web.example:8443/health?deep"
+          }
+        },
+        {
+          "id": "5d460978f5d6a2aa-0",
+          "rule": "CertExpiring",
+          "severity": "page",
+          "state": {
+            "kind": "firing"
+          },
+          "starts_at": 104,
+          "machine": "lab",
+          "service": null,
+          "summary": "",
+          "seen_by": [],
+          "labels": {
+            "machine": "lab",
+            "target": "mail.example:993"
+          }
+        },
+        {
+          "id": "e60893b1e7a8fde7-0",
+          "rule": "CertExpiring",
+          "severity": "info",
+          "state": {
+            "kind": "firing"
+          },
+          "starts_at": 104,
+          "machine": "lab",
+          "service": null,
+          "summary": "",
+          "seen_by": [],
+          "labels": {
+            "machine": "lab"
+          }
+        },
+        {
+          "id": "a480b1c0069bdadf-0",
+          "rule": "CertExpiring",
+          "severity": "info",
+          "state": {
+            "kind": "firing"
+          },
+          "starts_at": 104,
+          "machine": null,
+          "service": null,
+          "summary": "",
+          "seen_by": [],
+          "labels": {
+            "kind": "CertExpiring"
+          }
+        },
+        {
+          "id": "54de776016e651c4-0",
+          "rule": "CertExpiring",
+          "severity": "info",
+          "state": {
+            "kind": "firing"
+          },
+          "starts_at": 104,
+          "machine": null,
+          "service": null,
+          "summary": "",
+          "seen_by": [],
+          "labels": {
+            "target": "mail.example:993"
+          }
+        },
+        {
+          "id": "15ae1c587c5aaa4a-0",
+          "rule": "DiskAlmostFull",
+          "severity": "page",
+          "state": {
+            "kind": "firing"
+          },
+          "starts_at": 105,
+          "machine": "lab",
+          "service": null,
+          "summary": "",
+          "seen_by": [],
+          "labels": {
+            "machine": "lab",
+            "mountpoint": "/srv"
+          }
+        },
+        {
+          "id": "e60893b1e7a8fde7-0",
+          "rule": "DiskAlmostFull",
+          "severity": "info",
+          "state": {
+            "kind": "firing"
+          },
+          "starts_at": 105,
+          "machine": "lab",
+          "service": null,
+          "summary": "",
+          "seen_by": [],
+          "labels": {
+            "machine": "lab"
+          }
+        },
+        {
+          "id": "cadd6404a8a27553-0",
+          "rule": "DiskAlmostFull",
+          "severity": "info",
+          "state": {
+            "kind": "firing"
+          },
+          "starts_at": 105,
+          "machine": null,
+          "service": null,
+          "summary": "",
+          "seen_by": [],
+          "labels": {
+            "kind": "DiskAlmostFull"
+          }
+        },
+        {
+          "id": "8c5c630214903800-0",
+          "rule": "DiskAlmostFull",
+          "severity": "info",
+          "state": {
+            "kind": "firing"
+          },
+          "starts_at": 105,
+          "machine": null,
+          "service": null,
+          "summary": "",
+          "seen_by": [],
+          "labels": {
+            "mountpoint": "/srv"
+          }
+        },
+        {
+          "id": "823a2837d7582759-0",
+          "rule": "DiskFillingFast",
+          "severity": "page",
+          "state": {
+            "kind": "firing"
+          },
+          "starts_at": 106,
+          "machine": "lab",
+          "service": null,
+          "summary": "",
+          "seen_by": [],
+          "labels": {
+            "machine": "lab",
+            "mountpoint": "/"
+          }
+        },
+        {
+          "id": "e60893b1e7a8fde7-0",
+          "rule": "DiskFillingFast",
+          "severity": "info",
+          "state": {
+            "kind": "firing"
+          },
+          "starts_at": 106,
+          "machine": "lab",
+          "service": null,
+          "summary": "",
+          "seen_by": [],
+          "labels": {
+            "machine": "lab"
+          }
+        },
+        {
+          "id": "b719a97fbe506ac7-0",
+          "rule": "DiskFillingFast",
+          "severity": "info",
+          "state": {
+            "kind": "firing"
+          },
+          "starts_at": 106,
+          "machine": null,
+          "service": null,
+          "summary": "",
+          "seen_by": [],
+          "labels": {
+            "kind": "DiskFillingFast"
+          }
+        },
+        {
+          "id": "b65306da3f028097-0",
+          "rule": "DiskFillingFast",
+          "severity": "info",
+          "state": {
+            "kind": "firing"
+          },
+          "starts_at": 106,
+          "machine": null,
+          "service": null,
+          "summary": "",
+          "seen_by": [],
+          "labels": {
+            "mountpoint": "/"
+          }
+        },
+        {
+          "id": "ebfe49d804af9c57-0",
+          "rule": "NodeUnhealthy",
+          "severity": "page",
+          "state": {
+            "kind": "firing"
+          },
+          "starts_at": 107,
+          "machine": "lab",
+          "service": null,
+          "summary": "",
+          "seen_by": [],
+          "labels": {
+            "job": "loki",
+            "machine": "lab"
+          }
+        },
+        {
+          "id": "e60893b1e7a8fde7-0",
+          "rule": "NodeUnhealthy",
+          "severity": "info",
+          "state": {
+            "kind": "firing"
+          },
+          "starts_at": 107,
+          "machine": "lab",
+          "service": null,
+          "summary": "",
+          "seen_by": [],
+          "labels": {
+            "machine": "lab"
+          }
+        },
+        {
+          "id": "96c4369b583c3f81-0",
+          "rule": "NodeUnhealthy",
+          "severity": "info",
+          "state": {
+            "kind": "firing"
+          },
+          "starts_at": 107,
+          "machine": null,
+          "service": null,
+          "summary": "",
+          "seen_by": [],
+          "labels": {
+            "kind": "NodeUnhealthy"
+          }
+        },
+        {
+          "id": "8f960b07ec375e95-0",
+          "rule": "NodeUnhealthy",
+          "severity": "info",
+          "state": {
+            "kind": "firing"
+          },
+          "starts_at": 107,
+          "machine": null,
+          "service": null,
+          "summary": "",
+          "seen_by": [],
+          "labels": {
+            "job": "loki"
+          }
+        },
+        {
+          "id": "ecfbf52808864435-0",
+          "rule": "LogsBacklog",
+          "severity": "page",
+          "state": {
+            "kind": "firing"
+          },
+          "starts_at": 108,
+          "machine": "lab",
+          "service": null,
+          "summary": "",
+          "seen_by": [],
+          "labels": {
+            "kind": "LogsBacklog",
+            "machine": "lab"
+          }
+        },
+        {
+          "id": "e60893b1e7a8fde7-0",
+          "rule": "LogsBacklog",
+          "severity": "info",
+          "state": {
+            "kind": "firing"
+          },
+          "starts_at": 108,
+          "machine": "lab",
+          "service": null,
+          "summary": "",
+          "seen_by": [],
+          "labels": {
+            "machine": "lab"
+          }
+        },
+        {
+          "id": "e9ebce591ea0a61f-0",
+          "rule": "LogsBacklog",
+          "severity": "info",
+          "state": {
+            "kind": "firing"
+          },
+          "starts_at": 108,
+          "machine": null,
+          "service": null,
+          "summary": "",
+          "seen_by": [],
+          "labels": {
+            "kind": "LogsBacklog"
+          }
+        },
+        {
+          "id": "e9ebce591ea0a61f-0",
+          "rule": "LogsBacklog",
+          "severity": "info",
+          "state": {
+            "kind": "firing"
+          },
+          "starts_at": 108,
+          "machine": null,
+          "service": null,
+          "summary": "",
+          "seen_by": [],
+          "labels": {
+            "kind": "LogsBacklog"
+          }
+        },
+        {
+          "id": "21dd144c84cf7b5e-0",
+          "rule": "ServiceStale",
+          "severity": "page",
+          "state": {
+            "kind": "firing"
+          },
+          "starts_at": 109,
+          "machine": "lab",
+          "service": {
+            "name": "backup",
+            "machine": "lab"
+          },
+          "summary": "",
+          "seen_by": [],
+          "labels": {
+            "machine": "lab",
+            "service": "backup"
+          }
+        },
+        {
+          "id": "e60893b1e7a8fde7-0",
+          "rule": "ServiceStale",
+          "severity": "info",
+          "state": {
+            "kind": "firing"
+          },
+          "starts_at": 109,
+          "machine": "lab",
+          "service": null,
+          "summary": "",
+          "seen_by": [],
+          "labels": {
+            "machine": "lab"
+          }
+        },
+        {
+          "id": "a09f72af321616bd-0",
+          "rule": "ServiceStale",
+          "severity": "info",
+          "state": {
+            "kind": "firing"
+          },
+          "starts_at": 109,
+          "machine": null,
+          "service": null,
+          "summary": "",
+          "seen_by": [],
+          "labels": {
+            "kind": "ServiceStale"
+          }
+        },
+        {
+          "id": "de507689c93230b4-0",
+          "rule": "ServiceStale",
+          "severity": "info",
+          "state": {
+            "kind": "firing"
+          },
+          "starts_at": 109,
+          "machine": null,
+          "service": null,
+          "summary": "",
+          "seen_by": [],
+          "labels": {
+            "service": "backup"
+          }
+        },
+        {
+          "id": "3ac5ab1ba82271e9-0",
+          "rule": "SomethingNew",
+          "severity": "page",
+          "state": {
+            "kind": "firing"
+          },
+          "starts_at": 110,
+          "machine": "lab",
+          "service": null,
+          "summary": "",
+          "seen_by": [],
+          "labels": {
+            "kind": "SomethingNew",
+            "machine": "lab"
+          }
+        },
+        {
+          "id": "e60893b1e7a8fde7-0",
+          "rule": "SomethingNew",
+          "severity": "info",
+          "state": {
+            "kind": "firing"
+          },
+          "starts_at": 110,
+          "machine": "lab",
+          "service": null,
+          "summary": "",
+          "seen_by": [],
+          "labels": {
+            "machine": "lab"
+          }
+        },
+        {
+          "id": "6929fe37fe34b5d3-0",
+          "rule": "SomethingNew",
+          "severity": "info",
+          "state": {
+            "kind": "firing"
+          },
+          "starts_at": 110,
+          "machine": null,
+          "service": null,
+          "summary": "",
+          "seen_by": [],
+          "labels": {
+            "kind": "SomethingNew"
+          }
+        },
+        {
+          "id": "6929fe37fe34b5d3-0",
+          "rule": "SomethingNew",
+          "severity": "info",
+          "state": {
+            "kind": "firing"
+          },
+          "starts_at": 110,
+          "machine": null,
+          "service": null,
+          "summary": "",
+          "seen_by": [],
+          "labels": {
+            "kind": "SomethingNew"
+          }
+        }
+      ],
+      "pulse": {
+        "at": 1000,
+        "machines": {},
+        "latency": {}
+      }
+    },
+    "machines": [],
+    "services": [],
+    "problems": [
+      {
+        "health": "bad",
+        "title": "SomethingNew",
+        "where": "lab",
+        "since": 110
+      },
+      {
+        "health": "bad",
+        "title": "backup has gone quiet",
+        "where": "lab",
+        "since": 109
+      },
+      {
+        "health": "bad",
+        "title": "Logs are piling up on lab",
+        "where": null,
+        "since": 108
+      },
+      {
+        "health": "bad",
+        "title": "loki does not answer on lab",
+        "where": null,
+        "since": 107
+      },
+      {
+        "health": "bad",
+        "title": "The volume / is filling up fast",
+        "where": "lab",
+        "since": 106
+      },
+      {
+        "health": "bad",
+        "title": "The volume /srv is almost full",
+        "where": "lab",
+        "since": 105
+      },
+      {
+        "health": "bad",
+        "title": "The certificate of mail.example is about to expire",
+        "where": "lab",
+        "since": 104
+      },
+      {
+        "health": "bad",
+        "title": "The certificate of web.example is about to expire",
+        "where": "lab",
+        "since": 103
+      },
+      {
+        "health": "bad",
+        "title": "web cannot be reached",
+        "where": "lab",
+        "since": 102
+      },
+      {
+        "health": "bad",
+        "title": "lab is down",
+        "where": null,
+        "since": 101
+      },
+      {
+        "health": "bad",
+        "title": "web.service failed",
+        "where": "lab",
+        "since": 100
+      },
+      {
+        "health": "warn",
+        "title": "SomethingNew",
+        "where": null,
+        "since": 110
+      },
+      {
+        "health": "warn",
+        "title": "ServiceStale",
+        "where": "lab",
+        "since": 109
+      },
+      {
+        "health": "warn",
+        "title": "ServiceStale",
+        "where": null,
+        "since": 109
+      },
+      {
+        "health": "warn",
+        "title": "backup has gone quiet",
+        "where": null,
+        "since": 109
+      },
+      {
+        "health": "warn",
+        "title": "LogsBacklog",
+        "where": null,
+        "since": 108
+      },
+      {
+        "health": "warn",
+        "title": "A store does not answer on lab",
+        "where": null,
+        "since": 107
+      },
+      {
+        "health": "warn",
+        "title": "NodeUnhealthy",
+        "where": null,
+        "since": 107
+      },
+      {
+        "health": "warn",
+        "title": "The disk is filling up fast",
+        "where": "lab",
+        "since": 106
+      },
+      {
+        "health": "warn",
+        "title": "The disk is filling up fast",
+        "where": null,
+        "since": 106
+      },
+      {
+        "health": "warn",
+        "title": "The volume / is filling up fast",
+        "where": null,
+        "since": 106
+      },
+      {
+        "health": "warn",
+        "title": "The disk is almost full",
+        "where": "lab",
+        "since": 105
+      },
+      {
+        "health": "warn",
+        "title": "The disk is almost full",
+        "where": null,
+        "since": 105
+      },
+      {
+        "health": "warn",
+        "title": "The volume /srv is almost full",
+        "where": null,
+        "since": 105
+      },
+      {
+        "health": "warn",
+        "title": "The certificate of mail.example is about to expire",
+        "where": null,
+        "since": 104
+      },
+      {
+        "health": "warn",
+        "title": "CertExpiring",
+        "where": "lab",
+        "since": 103
+      },
+      {
+        "health": "warn",
+        "title": "CertExpiring",
+        "where": null,
+        "since": 103
+      },
+      {
+        "health": "warn",
+        "title": "The certificate of web.example is about to expire",
+        "where": null,
+        "since": 103
+      },
+      {
+        "health": "warn",
+        "title": "ServiceUnreachable",
+        "where": "lab",
+        "since": 102
+      },
+      {
+        "health": "warn",
+        "title": "ServiceUnreachable",
+        "where": null,
+        "since": 102
+      },
+      {
+        "health": "warn",
+        "title": "web cannot be reached",
+        "where": null,
+        "since": 102
+      },
+      {
+        "health": "warn",
+        "title": "MachineDown",
+        "where": null,
+        "since": 101
+      },
+      {
+        "health": "warn",
+        "title": "A unit failed",
+        "where": "lab",
+        "since": 100
+      },
+      {
+        "health": "warn",
+        "title": "A unit failed",
+        "where": null,
+        "since": 100
+      },
+      {
+        "health": "warn",
+        "title": "web.service failed",
+        "where": null,
+        "since": 100
+      }
+    ]
+  }
+]
