@@ -8,14 +8,14 @@ use futures_util::{StreamExt, stream::BoxStream};
 use super::{
     feed::Feed,
     fixture::Fixture,
-    live::Live,
+    live::{Live, registry::Registry},
     query::{
         AlertsQuery, LatencyQuery, LogAroundQuery, LogPageQuery, LogTailQuery, LogVolumeQuery,
         Refusal, Window,
     },
     wire::{
-        Alert, AlertDetail, AlertId, Latency, LogContext, LogEvent, LogPage, LogSource, LogVolume,
-        Trends,
+        Alert, AlertDetail, AlertId, Hostname, Latency, LogContext, LogEvent, LogPage, LogSource,
+        LogVolume, Ms, Trends,
     },
 };
 
@@ -26,6 +26,29 @@ pub enum Source {
 }
 
 impl Source {
+    /// the moment it is in the fleet
+    pub fn now(&self) -> Ms {
+        match self {
+            Self::Fixture(fixture) => Ms(fixture.now()),
+            Self::Live(_) => Ms::now(),
+        }
+    }
+
+    pub fn registry(&self) -> &Registry {
+        match self {
+            Self::Fixture(_) => Fixture::registry(),
+            Self::Live(live) => live.registry(),
+        }
+    }
+
+    /// the node the fleet is seen from
+    pub fn node(&self) -> &Hostname {
+        match self {
+            Self::Fixture(_) => &Fixture::registry().machine,
+            Self::Live(live) => live.node(),
+        }
+    }
+
     pub fn feed(&self) -> &Arc<Feed> {
         match self {
             Self::Fixture(fixture) => fixture.feed(),

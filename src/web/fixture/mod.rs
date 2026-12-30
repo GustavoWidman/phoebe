@@ -12,7 +12,7 @@ mod world;
 use std::{
     collections::BTreeSet,
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{Arc, LazyLock, Mutex},
     time::Duration,
 };
 
@@ -35,6 +35,7 @@ use self::{
 };
 use super::{
     feed::Feed,
+    live::registry::Registry,
     push::{Push, endpoint_hash},
     query::{
         LatencyQuery, LineId, LogAroundQuery, LogPageQuery, LogQuery, LogTailQuery, LogVolumeQuery,
@@ -106,6 +107,12 @@ impl Fixture {
         }
     }
 
+    /// the registry the simulated fleet's machines are written
+    pub fn registry() -> &'static Registry {
+        static REGISTRY: LazyLock<Registry> = LazyLock::new(fleet::registry);
+        &REGISTRY
+    }
+
     /// who signs in to the simulated fleet
     pub fn peer() -> Peer {
         Peer {
@@ -174,7 +181,7 @@ impl Fixture {
     }
 
     /// the moment it is in the simulated fleet, to the millisecond
-    fn now(&self) -> i64 {
+    pub fn now(&self) -> i64 {
         START + self.clock.lock().unwrap().at() as i64
     }
 

@@ -1,7 +1,10 @@
 //! the simulated fleet's registry: the real fleet's machines, services and
 //! probes. derp, logrotate and norn each run on both oracles, under one name
 
-use crate::web::wire::{Os, ProbeKind, ServiceId};
+use crate::web::{
+    live::registry::{HeartbeatEntry, MachineEntry, Ports, ProbeEntry, Registry, ServiceEntry},
+    wire::{Hostname, Os, ProbeKind, ServiceId},
+};
 
 pub const SERVED_BY: &str = "lab";
 
@@ -361,6 +364,50 @@ pub fn service(id: &ServiceId) -> Option<&'static ServiceSpec> {
     SERVICES
         .iter()
         .find(|service| service.name == id.name.0 && service.machine == id.machine.0)
+}
+
+/// the fleet as every machine of it is written it, on the node that serves
+pub fn registry() -> Registry {
+    let entry = |spec: &ServiceSpec| ServiceEntry {
+        unit: spec.unit.map(str::to_owned),
+        probes: spec
+            .probes
+            .iter()
+            .map(|probe| ProbeEntry {
+                kind: probe.kind,
+                target: probe.target.into(),
+                tls: probe.tls,
+            })
+            .collect(),
+        heartbeat: spec.heartbeat.as_ref().map(|beat| HeartbeatEntry {
+            metric: beat.metric.into(),
+            within: beat.within_ms as u64 / 1_000,
+        }),
+    };
+    Registry {
+        machine: Hostname::from(SERVED_BY),
+        nodes: NODES.map(Hostname::from).into(),
+        machines: MACHINES
+            .iter()
+            .map(|spec| {
+                let machine = MachineEntry {
+                    os: spec.os,
+                    always_on: spec.always_on,
+                    address: spec.name.into(),
+                };
+                (Hostname::from(spec.name), machine)
+            })
+            .collect(),
+        services: SERVICES
+            .iter()
+            .map(|spec| (ServiceId::new(spec.machine, spec.name), entry(spec)))
+            .collect(),
+        ports: Ports {
+            prometheus: 9090,
+            loki: 3100,
+            alertmanager: 9093,
+        },
+    }
 }
 
 impl ProbeSpec {
