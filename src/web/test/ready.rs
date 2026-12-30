@@ -146,7 +146,7 @@ async fn the_stores_pass_while_each_says_it_is_ready() {
         ("loki", store(StatusCode::OK).await),
         ("alertmanager", store(StatusCode::OK).await),
     ]);
-    assert_eq!(stores.answer().await, Ok(()));
+    assert!(stores.troubles().await.is_empty());
 }
 
 #[tokio::test]
@@ -156,17 +156,18 @@ async fn a_store_that_is_down_or_not_ready_fails_the_probe() {
         ("loki", closed().await),
         ("alertmanager", store(StatusCode::OK).await),
     ]);
-    assert_eq!(
-        stopped.answer().await,
-        Err("this node's loki does not answer".to_owned())
-    );
+    assert_eq!(stopped.troubles().await, ["loki does not answer"]);
 
     let starting = Stores::at(vec![
         ("prometheus", store(StatusCode::SERVICE_UNAVAILABLE).await),
         ("loki", store(StatusCode::OK).await),
+        ("alertmanager", closed().await),
     ]);
     assert_eq!(
-        starting.answer().await,
-        Err("this node's prometheus is not ready (503 Service Unavailable)".to_owned())
+        starting.troubles().await,
+        [
+            "prometheus is not ready (503 Service Unavailable)",
+            "alertmanager does not answer"
+        ]
     );
 }
