@@ -84,11 +84,13 @@ impl FromStr for When {
         if let Ok(length) = text.parse() {
             return Ok(Self::Ago(length));
         }
+        let given = text;
         let wrong = || {
             format!(
-                "{text:?} is not a moment such as 15m, 14:30, 2026-12-29, \"2026-12-29 14:30:05\" or 2026-12-29T14:30:05-03:00"
+                "{given:?} is not a moment such as 15m, 14:30, 2026-12-29, \"2026-12-29 14:30:05\" or 2026-12-29T14:30:05-03:00"
             )
         };
+        let text = &two_digit_hour(text);
         if text.contains(':') && !text.contains('-') {
             return text.parse().map(Self::Time).map_err(|_| wrong());
         }
@@ -107,6 +109,16 @@ impl FromStr for When {
             true => Ok(moment),
             false => Err(wrong()),
         }
+    }
+}
+
+/// `8:00` as `08:00`
+fn two_digit_hour(text: &str) -> String {
+    let hour = text.split(':').next().unwrap_or_default();
+    let before = hour.trim_end_matches(|c: char| c.is_ascii_digit());
+    match hour.len() < text.len() && hour.len() - before.len() == 1 {
+        true => format!("{before}0{}", &text[before.len()..]),
+        false => text.to_owned(),
     }
 }
 
