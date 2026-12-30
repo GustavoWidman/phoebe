@@ -42,7 +42,7 @@ use crate::web::{
 /// Observability for a Nix fleet: every machine and service, their
 /// metrics, logs and alerts
 #[derive(Parser, Debug)]
-#[command(version)]
+#[command(version, after_help = cli::EXAMPLES)]
 struct Cli {
     #[command(subcommand)]
     command: Command,

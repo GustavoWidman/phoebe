@@ -84,6 +84,7 @@ count     first     last      pattern
    10  E  14:56:27  14:56:35  maximum authentication attempts exceeded for invalid user admin from 203.0.113.43 port <*> ssh2 [preauth]
 ";
     assert_eq!(answer.text(&zone()), expected);
+    command(answer.rest.unwrap().strip_prefix("phoebe ").unwrap());
 
     // all of this week, whose week before is not kept
     let answer = reads("digest oracle-2/systemd --since 7d", 50_000).await;

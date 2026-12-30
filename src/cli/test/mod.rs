@@ -6,6 +6,7 @@ mod digest;
 mod logs;
 mod node;
 mod status;
+mod suggest;
 mod template;
 mod units;
 mod verdict;
