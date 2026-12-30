@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use super::{
     fleet::{self, MACHINES, MachineSpec, NODES, SERVED_BY, SERVICES, ServiceSpec},
-    story::{self, DAY, INCIDENTS, Incident, Metric, Presence, STEP, cert_expiry, presence, reach},
+    story::{self, INCIDENTS, Incident, Metric, Presence, STEP, cert_expiry, presence, reach},
 };
 use crate::web::{
     grid::{Grid, Unit, median},
@@ -12,7 +12,8 @@ use crate::web::{
     wire::*,
 };
 
-pub fn snapshot(at: i64) -> Snapshot {
+/// the fleet at `at`, with the alerts that resolved within `range` before it
+pub fn snapshot(at: i64, range: i64) -> Snapshot {
     let mut firing: Vec<&Incident> = visible(at)
         .filter(|incident| incident.resolved_at().is_none_or(|resolved| at < resolved))
         .collect();
@@ -21,7 +22,7 @@ pub fn snapshot(at: i64) -> Snapshot {
         .filter(|incident| {
             incident
                 .resolved_at()
-                .is_some_and(|resolved| resolved <= at && at - resolved < DAY)
+                .is_some_and(|resolved| resolved <= at && at - resolved < range)
         })
         .collect();
     resolved.sort_by_key(|incident| std::cmp::Reverse(incident.resolved_at()));

@@ -188,7 +188,30 @@ impl Live {
         tokio::spawn(self.clone().follow_trends());
     }
 
-    async fn tick(&self) {
+    /// the fleet as it is now, asked once, with the alerts that resolved within
+    /// `range` ms. refused when this node's stores leave out any of it, as what
+    /// is missing would read as gone
+    pub async fn look(&self, range: i64) -> Result<Snapshot, Refusal> {
+        let silent = self.tick().await;
+        if let Some((node, store)) = silent.iter().find(|(node, _)| *node == self.node) {
+            let reason = format!("{node}'s {store} did not answer all it was asked");
+            return Err(Refusal::Unavailable(reason));
+        }
+        let recalled = tokio::time::timeout(QUICK, self.recall_summaries(range)).await;
+        if recalled.is_err() {
+            warn!("loki did not say in {QUICK:?} what every past alert was about");
+        }
+        let mut snapshot = Snapshot::clone(&self.feed.snapshot());
+        snapshot.alerts = self.alerts(range);
+        for node in &mut snapshot.nodes {
+            node.prometheus &= !silent.iter().any(|(silent, _)| *silent == node.name);
+        }
+        Ok(snapshot)
+    }
+
+    /// publishes the fleet as it is now, and tells which stores, of which
+    /// nodes, did not answer all they were asked
+    async fn tick(&self) -> Vec<(Hostname, &'static str)> {
         let started = Instant::now();
         let now = now();
         let asked = Named::TICK.map(|series| async move {
@@ -201,7 +224,10 @@ impl Live {
             }
             None
         });
-        let (answers, ()) = tokio::join!(join_all(asked), self.learn_alerts(now));
+        let (answers, mut silent) = tokio::join!(join_all(asked), self.learn_alerts(now));
+        if answers.iter().any(Option::is_none) {
+            silent.push((self.node.clone(), "prometheus"));
+        }
         let alerts = self.alerts.lock().unwrap().list(now, DAY);
 
         let mut known = self.known.lock().unwrap();
@@ -212,6 +238,7 @@ impl Live {
         self.feed
             .publish(known.snapshot(&self.registry, &self.node, now, alerts));
         debug!("the tick took {:?}", started.elapsed());
+        silent
     }
 
     /// asks [Named::HISTORY], one series at a time so that the ticks never
@@ -338,22 +365,34 @@ impl Live {
     }
 
     /// asks the cluster what fires, and each node what it fired since it was
-    /// last asked. one that does not answer is asked for all of it next time
-    async fn learn_alerts(&self, now: i64) {
+    /// last asked. one that does not answer is asked for all of it next time,
+    /// and told of here
+    async fn learn_alerts(&self, now: i64) -> Vec<(Hostname, &'static str)> {
         let nodes = self.peers.iter().map(|(node, prometheus)| async move {
             let window = self.alerts.lock().unwrap().missing(node, now);
             let fired = Named::Fired.promql(&self.registry, "", window);
             match prometheus.samples(&fired).await {
-                Ok(history) => self.alerts.lock().unwrap().learn(node, now, &history),
-                Err(error) => debug!("{node} did not say what it fired: {error:#}"),
+                Ok(history) => {
+                    self.alerts.lock().unwrap().learn(node, now, &history);
+                    None
+                }
+                Err(error) => {
+                    debug!("{node} did not say what it fired: {error:#}");
+                    Some((node.clone(), "prometheus"))
+                }
             }
         });
-        let (cluster, _) = tokio::join!(self.alertmanager.firing(now), join_all(nodes));
+        let (cluster, silent) = tokio::join!(self.alertmanager.firing(now), join_all(nodes));
+        let mut silent: Vec<_> = silent.into_iter().flatten().collect();
         let mut alerts = self.alerts.lock().unwrap();
         match cluster {
             Ok(firing) => alerts.learn_cluster(now, firing),
-            Err(error) => warn!("the alertmanager did not answer: {error:#}"),
+            Err(error) => {
+                warn!("the alertmanager did not answer: {error:#}");
+                silent.push((self.node.clone(), "alertmanager"));
+            }
         }
+        silent
     }
 
     async fn keep_summaries(self: Arc<Self>) {

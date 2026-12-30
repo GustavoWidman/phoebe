@@ -15,7 +15,7 @@ use super::{
     },
     wire::{
         Alert, AlertDetail, AlertId, Hostname, Latency, LogContext, LogEvent, LogPage, LogSource,
-        LogVolume, Ms, Trends,
+        LogVolume, Ms, Snapshot, Trends,
     },
 };
 
@@ -46,6 +46,15 @@ impl Source {
         match self {
             Self::Fixture(_) => &Fixture::registry().machine,
             Self::Live(live) => live.node(),
+        }
+    }
+
+    /// the fleet as it is now, asked for once, with the alerts that resolved
+    /// within `range` ms
+    pub async fn look(&self, range: i64) -> Result<Snapshot, Refusal> {
+        match self {
+            Self::Fixture(fixture) => Ok(fixture.look(range)),
+            Self::Live(live) => live.look(range).await,
         }
     }
 

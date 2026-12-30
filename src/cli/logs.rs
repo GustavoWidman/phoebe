@@ -10,7 +10,7 @@ use serde::Serialize;
 use super::{
     Common, count, cut, line_of_json,
     lines::{Filters, Found, PATIENCE, Record, find, letter, one_unit, records, source_of, wrote},
-    plain,
+    pair, plain,
     suggest::Suggested,
     what::What,
     when::{Clock, Length, When},
@@ -321,12 +321,7 @@ impl<'a> Writer<'a> {
 
     /// what a line says, on as many lines as it does
     fn said(&mut self, line: &LogLine) -> String {
-        let fields = line.fields.iter().map(|(name, value)| {
-            match value.is_empty() || value.contains(char::is_whitespace) {
-                true => format!("{name}={value:?}"),
-                false => format!("{name}={value}"),
-            }
-        });
+        let fields = line.fields.iter().map(|(name, value)| pair(name, value));
         let fields = fields.collect::<Vec<_>>().join(" ");
         let said = match (line.text.as_str(), fields.as_str()) {
             (text, "") => text.to_owned(),

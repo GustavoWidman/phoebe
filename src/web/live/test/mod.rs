@@ -7,6 +7,7 @@ mod feed;
 mod heartbeat;
 mod hook;
 mod logs;
+mod look;
 mod read;
 mod record;
 mod registry;
