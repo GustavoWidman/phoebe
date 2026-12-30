@@ -183,7 +183,7 @@ impl Live {
                 live.tick().await;
             }
         });
-        tokio::spawn(self.clone().recall_summaries());
+        tokio::spawn(self.clone().keep_summaries());
         tokio::spawn(self.clone().look_back());
         tokio::spawn(self.clone().follow_trends());
     }
@@ -356,24 +356,31 @@ impl Live {
         }
     }
 
-    /// finds the summaries of alerts that were over before this phoebe saw
-    /// them fire: any node that told of one logged what it told
-    async fn recall_summaries(self: Arc<Self>) {
+    async fn keep_summaries(self: Arc<Self>) {
         loop {
-            let to = now();
-            let since = self.alerts.lock().unwrap().unexplained(to);
-            // Loki answers for its retention at most, the latest week soonest
-            let mut to = since.map_or(i64::MIN, |_| to);
-            while let Some(since) = since.filter(|since| to > *since) {
-                let from = since.max(to - 7 * DAY);
-                let notices = self.notices(None, from, to).await;
-                let mut alerts = self.alerts.lock().unwrap();
-                for (_, at, notice) in notices {
-                    alerts.learn_summary(&notice.alert, at, notice.summary);
-                }
-                to = from;
-            }
+            self.recall_summaries(alerts::REMEMBERED).await;
             tokio::time::sleep(2 * TICK).await;
+        }
+    }
+
+    /// finds the summaries of alerts that were over before this phoebe saw
+    /// them fire, over the last `range` ms: any node that told of one logged
+    /// what it told
+    async fn recall_summaries(&self, range: i64) {
+        let mut to = now();
+        let Some(since) = self.alerts.lock().unwrap().unexplained(to) else {
+            return;
+        };
+        let since = since.max(to - range);
+        // Loki answers for its retention at most, the latest week soonest
+        while to > since {
+            let from = since.max(to - 7 * DAY);
+            let notices = self.notices(None, from, to).await;
+            let mut alerts = self.alerts.lock().unwrap();
+            for (_, at, notice) in notices {
+                alerts.learn_summary(&notice.alert, at, notice.summary);
+            }
+            to = from;
         }
     }
 
@@ -419,9 +426,11 @@ impl Live {
 
     pub async fn alert(&self, id: &AlertId) -> Result<AlertDetail, Refusal> {
         let now = now();
-        let alert = id
-            .find(self.alerts(alerts::REMEMBERED))
-            .ok_or_else(|| Refusal::Missing(format!("no alert {id}")))?;
+        let find = || {
+            id.find(self.alerts(alerts::REMEMBERED))
+                .ok_or_else(|| Refusal::Missing(format!("no alert {id}")))
+        };
+        let alert = find()?;
         let to = match alert.state {
             AlertState::Firing => now,
             AlertState::Resolved { at } => (at.0 + 10 * 60_000).min(now),
@@ -452,6 +461,14 @@ impl Live {
         let told = id.alert();
         let (timelines, notices) =
             tokio::join!(join_all(nodes), self.notices(Some(&told), from, to));
+        for (_, at, notice) in &notices {
+            let summary = notice.summary.clone();
+            self.alerts
+                .lock()
+                .unwrap()
+                .learn_summary(&told, *at, summary);
+        }
+        let alert = find()?;
         let mut timeline: Vec<TimelineEntry> = timelines.into_iter().flatten().collect();
         timeline.extend(
             notices
