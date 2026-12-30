@@ -61,8 +61,8 @@ let
     }
   );
 
-  # the tests also read the web app's contract and types, and the stores'
-  # recorded answers, which the package itself never needs
+  # the tests also read the web app's contract and types, the skill, and the
+  # stores' recorded answers, which building phoebe never needs
   checkArgs = args // {
     inherit cargoArtifacts;
     src = lib.fileset.toSource {
@@ -72,6 +72,7 @@ let
         ../contract/web.json
         ../contract/push.json
         ../contract/problems.json
+        ../skills
         ../web/src/lib/wire/types.ts
         ../src/web/live/test/recorded
       ];
@@ -84,6 +85,11 @@ craneLib.buildPackage (
     inherit cargoArtifacts;
 
     doCheck = false;
+
+    postInstall = ''
+      mkdir -p $out/share/phoebe
+      cp -r --no-preserve=mode ${../skills} $out/share/phoebe/skills
+    '';
 
     passthru.checks = {
       test = craneLib.cargoTest checkArgs;

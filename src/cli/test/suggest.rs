@@ -67,6 +67,26 @@ async fn every_command_suggested_is_answered() {
     assert!(seen > 20, "{seen}");
 }
 
+/// what the skill has a coding agent run
+#[test]
+fn the_skill_shows_commands() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/skills/phoebe/SKILL.md");
+    let skill = std::fs::read_to_string(path).unwrap();
+    let blocks = skill.lines().filter(|line| line.starts_with("phoebe "));
+    let quoted = skill.split('`').skip(1).step_by(2);
+    let commands: Vec<&str> = blocks
+        .chain(quoted.filter(|text| text.starts_with("phoebe ")))
+        // a comment, or what reads the answer
+        .map(|line| line.split(" #").next().unwrap())
+        .map(|line| line.split(" | ").next().unwrap())
+        .filter(|line| !line.contains("--help"))
+        .collect();
+    assert!(commands.len() > 15, "{commands:?}");
+    for line in commands {
+        command(line.strip_prefix("phoebe ").unwrap());
+    }
+}
+
 #[test]
 fn the_examples_are_commands() {
     let examples = EXAMPLES
