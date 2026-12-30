@@ -325,6 +325,14 @@ impl Live {
         ))
     }
 
+    pub fn registry(&self) -> &Registry {
+        &self.registry
+    }
+
+    pub fn node(&self) -> &Hostname {
+        &self.node
+    }
+
     pub fn feed(&self) -> &Arc<Feed> {
         &self.feed
     }

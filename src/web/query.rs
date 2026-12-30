@@ -452,6 +452,13 @@ pub enum Refusal {
     Unavailable(String),
 }
 
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (Self::Invalid(reason) | Self::Missing(reason) | Self::Unavailable(reason)) = self;
+        f.write_str(reason)
+    }
+}
+
 impl IntoResponse for Refusal {
     fn into_response(self) -> Response {
         match self {

@@ -85,7 +85,7 @@ fn is_metric_name(name: &str) -> bool {
 pub struct ProbeEntry {
     pub kind: ProbeKind,
     pub target: String,
-    tls: bool,
+    pub tls: bool,
 }
 
 impl ProbeEntry {

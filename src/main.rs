@@ -1,3 +1,4 @@
+mod cli;
 mod web;
 
 use std::{
@@ -5,6 +6,7 @@ use std::{
     net::SocketAddr,
     os::unix::fs::{FileTypeExt, PermissionsExt},
     path::{Path, PathBuf},
+    process::ExitCode,
     sync::Arc,
     time::Duration,
 };
@@ -50,6 +52,9 @@ enum Command {
     /// Serve the web app and the fleet it reads: the real one, from this
     /// node's Prometheus, Loki and Alertmanager, or a simulated one
     Web(Box<WebArgs>),
+
+    #[command(flatten)]
+    Ask(cli::Command),
 }
 
 #[derive(Args, Debug)]
@@ -206,13 +211,21 @@ fn loopback(address: &str) -> Result<SocketAddr, String> {
 }
 
 #[tokio::main]
-async fn main() -> Result<()> {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
-    match Cli::parse().command {
-        Command::Web(args) if args.fixture => simulate(*args).await,
-        Command::Web(args) if args.local.is_some() => look(*args).await,
-        Command::Web(args) => serve(*args).await,
+async fn main() -> Result<ExitCode> {
+    let command = Cli::parse().command;
+    let told = match command {
+        Command::Web(_) => "info",
+        // its stdout is the answer, and its stderr what is wrong with it
+        Command::Ask(_) => "warn",
+    };
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or(told)).init();
+    match command {
+        Command::Web(args) if args.fixture => simulate(*args).await?,
+        Command::Web(args) if args.local.is_some() => look(*args).await?,
+        Command::Web(args) => serve(*args).await?,
+        Command::Ask(command) => return Ok(cli::run(command).await),
     }
+    Ok(ExitCode::SUCCESS)
 }
 
 /// serves a simulated fleet on a local port until SIGTERM or SIGINT
@@ -484,10 +497,13 @@ mod test {
 
     fn parse(flags: &str) -> Result<super::WebArgs, String> {
         let args = ["phoebe", "web"].into_iter().chain(flags.split(' '));
-        let Command::Web(args) = Cli::try_parse_from(args)
+        match Cli::try_parse_from(args)
             .map_err(|error| error.to_string())?
-            .command;
-        Ok(*args)
+            .command
+        {
+            Command::Web(args) => Ok(*args),
+            Command::Ask(command) => panic!("{command:?}"),
+        }
     }
 
     #[test]

@@ -104,7 +104,7 @@ pub fn read_expression(pattern: &str) -> String {
 /// the units a service writes as: its own, or for one with neither a unit
 /// nor a probe the ones named after it. none for a service that is only
 /// known by the hosts it answers at
-fn own_units(id: &ServiceId, service: &ServiceEntry) -> Option<Vec<String>> {
+pub fn own_units(id: &ServiceId, service: &ServiceEntry) -> Option<Vec<String>> {
     match &service.unit {
         Some(unit) => Some(vec![unit.clone()]),
         None if service.probes.is_empty() => Some(vec![format!("{}.service", id.name)]),
