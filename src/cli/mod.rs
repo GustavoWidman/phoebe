@@ -6,6 +6,7 @@
 //! each command asks a [Source] and has an [Answer], which is either printed
 //! as JSON or written out as text. the text says nothing the JSON does not.
 
+mod alerts;
 mod digest;
 mod lines;
 mod logs;
@@ -41,6 +42,10 @@ const FLEET: &str = "/etc/phoebe/fleet.json";
 
 #[derive(Subcommand, Clone, Debug)]
 pub enum Command {
+    /// List the alerts that fire and those that resolved of late, or tell how
+    /// one of them went
+    Alerts(alerts::Ask),
+
     /// Print what was written: the newest lines unless told otherwise, the
     /// oldest first
     Logs(logs::Ask),
@@ -79,6 +84,7 @@ pub trait Answer: Serialize {
 impl Command {
     fn common(&self) -> &Common {
         match self {
+            Self::Alerts(ask) => &ask.common,
             Self::Logs(ask) => &ask.common,
             Self::Digest(ask) => &ask.common,
             Self::Units(ask) => &ask.common,
@@ -88,6 +94,7 @@ impl Command {
     /// the stores its answer comes from
     fn stores(&self) -> &'static [Store] {
         match self {
+            Self::Alerts(_) => &[Store::Prometheus, Store::Alertmanager],
             Self::Logs(_) | Self::Digest(_) | Self::Units(_) => &[Store::Loki],
         }
     }
@@ -123,6 +130,7 @@ async fn answer(command: &Command) -> Result<(), Refusal> {
 async fn reply(command: &Command, source: &Source, zone: &TimeZone) -> Result<String, Refusal> {
     let json = command.common().json;
     Ok(match command {
+        Command::Alerts(ask) => shown(&alerts::ask(source, ask, zone).await?, json, zone),
         Command::Logs(ask) => shown(&logs::ask(source, ask, zone).await?, json, zone),
         Command::Digest(ask) => shown(&digest::ask(source, ask, zone).await?, json, zone),
         Command::Units(ask) => shown(&units::ask(source, ask).await?, json, zone),
@@ -203,6 +211,14 @@ fn cut(text: &str, most: usize) -> String {
     match text.char_indices().nth(most) {
         Some((end, _)) => format!("{}… +{}", &text[..end], text[end..].chars().count()),
         None => text.to_owned(),
+    }
+}
+
+/// `name=value`, the value in quotes where blanks would hide its end
+fn pair(name: &str, value: &str) -> String {
+    match value.is_empty() || value.contains(char::is_whitespace) {
+        true => format!("{name}={value:?}"),
+        false => format!("{name}={value}"),
     }
 }
 

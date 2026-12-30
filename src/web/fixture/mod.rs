@@ -31,7 +31,7 @@ pub use self::story::SETTLED;
 pub use self::story::START;
 use self::{
     logs::Filter,
-    story::{HISTORY, HOUR, STEP},
+    story::{DAY, HISTORY, HOUR, STEP},
 };
 use super::{
     feed::Feed,
@@ -48,7 +48,7 @@ use super::{
     whois::{CAPABILITY, Peer, Whois},
     wire::{
         Alert, AlertDetail, AlertId, FixtureClock, Latency, LogContext, LogEvent, LogLine, LogPage,
-        LogSource, LogVolume, Ms, PushView, Trends,
+        LogSource, LogVolume, Ms, PushView, Snapshot, Trends,
     },
 };
 
@@ -93,7 +93,7 @@ impl Fixture {
                 set: Instant::now(),
                 speed: speed.max(0.0),
             }),
-            feed: Feed::new(world::snapshot(START)),
+            feed: Feed::new(world::snapshot(START, DAY)),
             moved: watch::Sender::new(()),
         })
     }
@@ -204,7 +204,7 @@ impl Fixture {
     }
 
     fn publish(&self) {
-        self.feed.publish(world::snapshot(self.moment()));
+        self.feed.publish(world::snapshot(self.moment(), DAY));
     }
 
     pub fn feed(&self) -> &Arc<Feed> {
@@ -259,6 +259,10 @@ impl Fixture {
 
     pub fn latency(&self, query: &LatencyQuery) -> Result<Latency, Refusal> {
         world::latency(&query.service, &query.window.grid(self.moment())?)
+    }
+
+    pub fn look(&self, range: i64) -> Snapshot {
+        world::snapshot(self.moment(), range)
     }
 
     pub fn alerts(&self, range: i64) -> Vec<Alert> {
