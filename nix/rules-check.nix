@@ -766,12 +766,33 @@ let
         no_outputs_from = [ "quiet" ];
       }
       {
+        name = "a failed probe stays out of loki";
+        inputs = [
+          (logs {
+            _SYSTEMD_UNIT = "prometheus-blackbox-exporter.service";
+            PRIORITY = "6";
+            message = ''time=2026-01-01T00:00:00.000Z level=ERROR source=tcp.go:92 msg="Error dialing TCP" module=tcp target=example.com:443 err="dial tcp4 192.0.2.1:443: i/o timeout"'';
+          })
+          (logs {
+            _SYSTEMD_UNIT = "prometheus-blackbox-exporter.service";
+            PRIORITY = "6";
+            message = ''time=2026-01-01T00:00:00.000Z level=ERROR source=handler.go:145 msg="Probe failed" module=tcp target=example.com:443 duration_seconds=5.0002'';
+          })
+        ];
+        no_outputs_from = [ "quiet" ];
+      }
+      {
         name = "every other line reaches loki, loki's own included";
         inputs = [
           (logs {
             _SYSTEMD_UNIT = "loki.service";
             PRIORITY = "3";
             message = "level=error msg=\"failed to flush chunks\"";
+          })
+          (logs {
+            _SYSTEMD_UNIT = "prometheus-blackbox-exporter.service";
+            PRIORITY = "6";
+            message = ''time=2026-01-01T00:00:00.000Z level=ERROR source=main.go:154 msg="Error loading config" err="no such file"'';
           })
           (logs {
             _SYSTEMD_UNIT = "web.service";
@@ -785,7 +806,7 @@ let
             conditions = [
               {
                 type = "vrl";
-                source = ''.machine == "n1" && includes(["loki.service", "web.service"], .unit)'';
+                source = ''.machine == "n1" && includes(["loki.service", "prometheus-blackbox-exporter.service", "web.service"], .unit)'';
               }
             ];
           }

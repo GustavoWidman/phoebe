@@ -524,22 +524,32 @@ let
           ''
       );
     };
-    # loki logs an error for every query a client gives up on, a browser
-    # closing a log tail among them, and for every query it ends itself once
-    # it has the lines asked for. shipped back into loki, those lines would
-    # swamp the very tail being read
+    # lines the stores only call an error stay on their machine. loki logs one
+    # for every query a client gives up on, a browser closing a log tail among
+    # them, and for every query it ends itself once it has the lines asked for.
+    # shipped back into loki, those would swamp the very tail being read. the
+    # blackbox exporter logs two for every probe that fails, for each prometheus
+    # that asked, and has no flag against it. `probe_success` holds the same
     transforms.quiet = {
       type = "filter";
       inputs = [ "labelled" ];
       condition =
         let
-          own = if journald then ''.unit == "loki.service"'' else ''.file == "/var/log/phoebe-loki.log"'';
-          ended = concatStringsSep ", " [
-            "r'context canceled'"
-            "r'error notifying scheduler about finished query. err=EOF'"
-          ];
+          store = name: unit: if journald then unit else "/var/log/phoebe-${name}.log";
+          ignored = {
+            ${store "loki" "loki.service"} = [
+              "context canceled"
+              "error notifying scheduler about finished query. err=EOF"
+            ];
+            ${store "blackbox" "prometheus-blackbox-exporter.service"} = [ " module=\\S+ target=" ];
+          };
+          writer = if journald then ".unit" else ".file";
+          regex = pattern: "r'${lib.escape [ "'" ] pattern}'";
+          by =
+            name: patterns:
+            ''(${writer} == ${builtins.toJSON name} && match_any(string(.message) ?? "", [${concatStringsSep ", " (map regex patterns)}]))'';
         in
-        ''!(${own} && match_any(string(.message) ?? "", [${ended}]))'';
+        "!(${concatStringsSep " || " (mapAttrsToList by ignored)})";
     };
     sinks = {
       metrics = {
