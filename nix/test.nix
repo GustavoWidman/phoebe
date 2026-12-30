@@ -343,6 +343,10 @@ in
         path = shlex.quote(f"/api/logs?{query}")
         return json.loads(node.wait_until_succeeds(f"browser curl {path} -f", timeout=timeout))
 
+    def told(command):
+        """what phoebe tells the agent, which is no node, and knows the fleet from its registry alone"""
+        return json.loads(agent.wait_until_succeeds(f"phoebe {command} --json", timeout=120))
+
     def snapshot(node):
         """the first snapshot the node's app streams"""
         # the stream never ends, so curl gives up on it, and fails, after 3 seconds
@@ -444,6 +448,20 @@ in
         agent.succeed("logger -t phoebe-test reaches-both")
         for node in nodes:
             logged(node, "reaches-both")
+
+    with subtest("a machine that is no node reads the fleet from its shell"):
+        status = told("status")
+        assert {m["name"]: m["state"] for m in status["machines"]} == dict.fromkeys(["agent", "node1", "node2"], "up"), status
+        assert ("bad", "batch has gone quiet", "agent") in [
+            (p["health"], p["title"], p["where"]) for p in status["problems"]
+        ], status
+        page = told("logs agent -g reaches-both")
+        assert "reaches-both" in [line["text"] for line in page["lines"]], page
+        digest = told("digest agent -g reaches-both")
+        assert digest["records"]["info"] >= 1, digest
+        assert "reaches-both" in [pattern["example"]["text"] for pattern in digest["patterns"]], digest
+        # a reader that has enough is no failure
+        agent.succeed("phoebe logs agent -n 500 | head -n 1 | grep '^agent from '")
 
     with subtest("the lines of one moment read in the order they were written in"):
         trace = [f"frame {n}" for n in range(40)]
@@ -620,6 +638,12 @@ in
         node1.succeed("journalctl -u phoebe-web | grep -qE \"not ready to serve: this node's loki (is not ready|does not answer)\"")
         node1.succeed("journalctl -u phoebe-web | grep -q 'leaving the tunnel'")
         assert cloudflared(node2), "node2 left the tunnel with node1"
+        # a machine that is no node reads the log from the node that still answers
+        page = told("logs agent -g reaches-both")
+        assert page["node"] == "node2", page
+        assert "reaches-both" in [line["text"] for line in page["lines"]], page
+        refused = agent.fail("phoebe logs agent --node node1 2>&1")
+        assert "node1's loki" in refused, refused
         node1.systemctl("start loki.service")
         node1.wait_until_succeeds("pgrep -u phoebe-web -f 'cloudflared tunnel'", timeout=60)
 
