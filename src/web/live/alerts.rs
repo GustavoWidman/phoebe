@@ -388,6 +388,25 @@ pub fn timeline(
     entries.split_off(episode)
 }
 
+/// the pushes among an alert's `notices`, the oldest first, for the episode
+/// that fired at `since`: those of an earlier one end with the push of its end
+pub fn pushes(notices: Vec<(Hostname, i64, NoticeLine)>, since: i64) -> Vec<TimelineEntry> {
+    let earlier = notices
+        .iter()
+        .rposition(|(_, at, notice)| notice.resolved && *at <= since)
+        .map_or(0, |end| end + 1);
+    notices
+        .into_iter()
+        .skip(earlier)
+        .filter(|(_, _, notice)| notice.delivered > 0)
+        .map(|(by, at, notice)| TimelineEntry::Notified {
+            at: Ms(at),
+            by,
+            resolved: notice.resolved,
+        })
+        .collect()
+}
+
 /// the line phoebe logs for each alert of every notice the hook gets, which
 /// every node's Loki ends up holding
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

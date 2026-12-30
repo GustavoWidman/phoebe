@@ -204,6 +204,40 @@ fn a_timeline_is_each_nodes_pending_firing_and_resolved_of_its_episode() {
 }
 
 #[test]
+fn a_timeline_has_the_pushes_of_its_episode_alone() {
+    let notice = |at: i64, resolved: bool, delivered: usize| {
+        let notice = NoticeLine {
+            alert: "4e542aa810d468f4".into(),
+            resolved,
+            rule: "MachineDown".into(),
+            summary: "lab is down".into(),
+            devices: 2,
+            delivered,
+        };
+        (Hostname::from("altar"), at, notice)
+    };
+    // it fired at 10 and at 100, and no device took the second push of that
+    let notices = [
+        notice(11, false, 2),
+        notice(60, true, 2),
+        notice(101, false, 1),
+        notice(102, false, 0),
+        notice(200, true, 2),
+    ];
+    let pushed = |since| -> Vec<(i64, bool)> {
+        alerts::pushes(notices.to_vec(), since)
+            .into_iter()
+            .map(|entry| match entry {
+                TimelineEntry::Notified { at, resolved, .. } => (at.0, resolved),
+                other => panic!("{other:?}"),
+            })
+            .collect()
+    };
+    assert_eq!(pushed(100), [(101, false), (200, true)]);
+    assert_eq!(pushed(10).first(), Some(&(11, false)));
+}
+
+#[test]
 fn a_latency_is_its_answer_on_the_grid() {
     let registry = Recorded::load().registry;
     let ranges = prometheus::matrix(&Recorded::file("charts/latency.json")).unwrap();
