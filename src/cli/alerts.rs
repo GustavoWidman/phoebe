@@ -9,14 +9,13 @@ use super::{
     suggest::Suggested,
     table,
     when::{Clock, Length, When},
+    word,
 };
 use crate::web::{
     live::{alerts::REMEMBERED, logs::own_units, registry::Registry},
     query::Refusal,
     source::Source,
-    wire::{
-        Alert, AlertDetail, AlertId, AlertState, Hostname, Ms, Severity, Snapshot, TimelineEntry,
-    },
+    wire::{Alert, AlertDetail, AlertId, AlertState, Hostname, Ms, Snapshot, TimelineEntry},
 };
 
 #[derive(Args, Clone, Debug)]
@@ -162,13 +161,6 @@ fn ended(alert: &Alert, clock: &Clock) -> (String, Length) {
     (until, Length(end.0 - alert.starts_at.0))
 }
 
-pub fn severity(alert: &Alert) -> &'static str {
-    match alert.severity {
-        Severity::Page => "page",
-        Severity::Info => "info",
-    }
-}
-
 /// `alerts` in rows
 pub fn rows(alerts: &[Alert], clock: &Clock) -> String {
     let head = ["from", "until", "for", "severity", "rule", "id", "summary"];
@@ -179,7 +171,7 @@ pub fn rows(alerts: &[Alert], clock: &Clock) -> String {
             clock.near(alert.starts_at),
             until,
             lasted.to_string(),
-            severity(alert).to_owned(),
+            word(alert.severity),
             alert.rule.clone(),
             alert.id.to_string(),
             alert.summary.clone(),
@@ -242,7 +234,7 @@ impl One {
         let mut text = format!(
             "{} ({}): {}\n{fired}, for {lasted}; it is {}, seen from {}\n",
             alert.rule,
-            severity(alert),
+            word(alert.severity),
             alert.summary,
             clock.head(),
             self.node,

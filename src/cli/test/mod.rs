@@ -5,8 +5,10 @@ mod alerts;
 mod digest;
 mod logs;
 mod node;
+mod status;
 mod template;
 mod units;
+mod verdict;
 mod when;
 
 use clap::Parser;

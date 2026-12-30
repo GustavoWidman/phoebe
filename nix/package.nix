@@ -71,6 +71,7 @@ let
         sources
         ../contract/web.json
         ../contract/push.json
+        ../contract/problems.json
         ../web/src/lib/wire/types.ts
         ../src/web/live/test/recorded
       ];
