@@ -21,17 +21,21 @@ phoebe logs lab/sshd -n 50             # the lines themselves
 ```
 
 - `phoebe status lab` or `phoebe status lavalink` tells all of one machine or one service.
-- `phoebe alerts ID` tells how one alert went, with the ID the list gives. It ends with the command
-  that prints the log from then.
-- `status` knows what is measured: machines, units, probes, certificates, disks. A service that
-  answers its probe and fails its users shows only in its log, so read a digest before you call it
-  healthy.
+- `phoebe alerts --since 7d` goes further back. An alert of severity `page` reaches a phone, one of
+  `info` does not. `phoebe alerts ID` tells how one went, with the ID the list gives, and ends with
+  the command that prints the log from then.
+- `status` only knows the services somebody registered, by their units, probes and certificates. One
+  that answers its probe and fails its users shows only in its log, so read a digest before you call
+  it healthy.
+- `status` refuses a program that nobody registered. That one has only its log: read its last lines
+  and a digest of the last hours, and say that nothing checks it instead of calling it healthy.
 
 ## Name what you ask about
 
 A machine, a service, a unit or a log file, or a machine and one of those: `lab`, `lavalink`,
 `lab/sshd`, `altar//var/log/wifi.log`. Without a name it is the whole fleet. `phoebe units lab`
-lists what writes on a machine. Its names are the ones the other commands take.
+lists what wrote on a machine in the last 24 h, the most errors first, by the names `digest` and
+`logs` take.
 
 ## Read a digest before the log
 
@@ -45,7 +49,9 @@ count  before     first     last      pattern
 ```
 
 - `before` counts the same pattern in the stretch of the same length just before. `new` means it was
-  not there. The errors come first, and among them the new ones.
+  not in that stretch. It may still have come last week: search a longer time for its words before
+  you call it a first, as in `phoebe digest oracle-1 -g '"Java heap space"' --since 7d`. The errors
+  come first, and among them the new ones.
 - `<*>` is a value that varies. `{a|b}` lists the values when they are few.
 - After a deploy or a restart, ask for the time since: `phoebe digest lab --since 10m`. What is
   `new` came with it, or happened to start then.
