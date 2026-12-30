@@ -4,7 +4,10 @@
 use serde_json::{Value, json};
 
 use super::Recorded;
-use crate::web::live::{registry::Registry, snapshot::Memory};
+use crate::web::live::{
+    registry::Registry,
+    snapshot::{self, Answers, Memory, Tick},
+};
 
 /// the recorded fleet, and derp a second time, on oracle-1, probing the
 /// same target as the derp on oracle-2
@@ -73,6 +76,27 @@ fn a_service_runs_on_a_machine_of_the_fleet() {
         refusal.contains("oracle-3 is named, but not among the machines"),
         "{refusal}"
     );
+}
+
+/// every machine is written the registry, and reads the fleet from a node
+#[test]
+fn a_machine_that_is_no_node_sees_the_fleet_from_one() {
+    let recorded = Recorded::load();
+    let mut fleet = fleet();
+    fleet["machine"] = json!("laptop-mac");
+    let registry = Registry::parse(fleet.to_string().as_bytes()).unwrap();
+    assert_eq!(registry.machine.0, "laptop-mac");
+    let answers = recorded.answers();
+    let history = Answers::default();
+    let tick = Tick {
+        registry: &registry,
+        node: &"lab".into(),
+        now: recorded.now,
+        answers: &answers,
+        history: &history,
+    };
+    let snapshot = snapshot::build(&tick, &mut Memory::default(), Vec::new());
+    assert_eq!(snapshot.served_by.0, "lab");
 }
 
 #[test]

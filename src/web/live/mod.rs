@@ -1,4 +1,4 @@
-//! the real fleet, as this node's Prometheus, Loki and Alertmanager hold
+//! the real fleet, as one node's Prometheus, Loki and Alertmanager hold
 //! it. a task asks for what moves at every scrape and publishes it to every
 //! open stream ([snapshot], [since]); two more ask in the background for
 //! since when each state holds and for the last day of everything
@@ -62,7 +62,7 @@ const HISTORY: Duration = Duration::from_secs(600);
 /// how often the trends and volumes are brought up to date before a browser
 /// asks
 const TRENDS: Duration = Duration::from_secs(60);
-/// how long this node's own stores may take to answer
+/// how long the node's stores may take to answer
 const LOCAL: Duration = Duration::from_secs(10);
 /// how long another node's Prometheus may take to tell of its alerts
 const PEER: Duration = Duration::from_secs(2);
@@ -70,12 +70,14 @@ const DAY: i64 = 24 * 3_600_000;
 
 pub struct Live {
     registry: Registry,
+    /// the node whose stores it reads
+    node: Hostname,
     prometheus: Prometheus,
     /// the same Prometheus, for what takes long
     patient: Prometheus,
     alertmanager: Alertmanager,
     loki: Loki,
-    /// every node's Prometheus, this one's included, in registry order
+    /// every node's Prometheus, that one's included, in registry order
     peers: Vec<(Hostname, Prometheus)>,
     feed: Arc<Feed>,
     known: Mutex<Known>,
@@ -97,9 +99,16 @@ struct Known {
 }
 
 impl Known {
-    fn snapshot(&mut self, registry: &Registry, now: i64, alerts: Vec<Alert>) -> Snapshot {
+    fn snapshot(
+        &mut self,
+        registry: &Registry,
+        node: &Hostname,
+        now: i64,
+        alerts: Vec<Alert>,
+    ) -> Snapshot {
         let tick = Tick {
             registry,
+            node,
             now,
             answers: &self.answers,
             history: &self.history,
@@ -120,14 +129,14 @@ fn unavailable(error: eyre::Report) -> Refusal {
 }
 
 impl Live {
-    pub fn new(registry: Registry) -> Arc<Self> {
-        let me = &registry.machine;
+    /// the fleet as the stores of `node` hold it, one of the registry's nodes
+    pub fn new(registry: Registry, node: Hostname) -> Arc<Self> {
         let ports = registry.ports;
-        let prometheus = Prometheus::new(registry.url(me, ports.prometheus), LOCAL);
-        let patient = Prometheus::new(registry.url(me, ports.prometheus), PATIENT);
-        let alertmanager = Alertmanager::new(registry.url(me, ports.alertmanager), LOCAL);
+        let prometheus = Prometheus::new(registry.url(&node, ports.prometheus), LOCAL);
+        let patient = Prometheus::new(registry.url(&node, ports.prometheus), PATIENT);
+        let alertmanager = Alertmanager::new(registry.url(&node, ports.alertmanager), LOCAL);
         let loki = Loki::new(
-            format!("{}:{}", registry.machines[me].address, ports.loki),
+            format!("{}:{}", registry.machines[&node].address, ports.loki),
             LOCAL,
         );
         let peers = registry
@@ -141,7 +150,7 @@ impl Live {
             })
             .collect();
         let mut known = Known::default();
-        let empty = known.snapshot(&registry, now(), Vec::new());
+        let empty = known.snapshot(&registry, &node, now(), Vec::new());
         Arc::new(Self {
             prometheus,
             patient,
@@ -154,6 +163,7 @@ impl Live {
             volumes: Tapes::default(),
             alerts: Mutex::new(alerts::Memory::default()),
             sources: feed::Kept::default(),
+            node,
             registry,
         })
     }
@@ -200,7 +210,7 @@ impl Live {
         }
         known.answers.expire(now);
         self.feed
-            .publish(known.snapshot(&self.registry, now, alerts));
+            .publish(known.snapshot(&self.registry, &self.node, now, alerts));
         debug!("the tick took {:?}", started.elapsed());
     }
 

@@ -127,6 +127,8 @@ impl Memory {
 
 pub struct Tick<'a> {
     pub registry: &'a Registry,
+    /// the node whose stores answered
+    pub node: &'a Hostname,
     pub now: i64,
     /// the answers to [Named::TICK]
     pub answers: &'a Answers,
@@ -139,6 +141,7 @@ pub struct Tick<'a> {
 pub fn build(tick: &Tick, memory: &mut Memory, alerts: Vec<Alert>) -> Snapshot {
     let Tick {
         registry,
+        node: from,
         now,
         answers,
         ..
@@ -162,10 +165,9 @@ pub fn build(tick: &Tick, memory: &mut Memory, alerts: Vec<Alert>) -> Snapshot {
             };
             Node {
                 name: node.clone(),
-                // the snapshot's own answers are this node's prometheus
+                // the snapshot's own answers are its node's prometheus
                 // answering
-                prometheus: up("prometheus")
-                    || (*node == registry.machine && answers.at().is_some()),
+                prometheus: up("prometheus") || (node == from && answers.at().is_some()),
                 loki: up("loki"),
                 alertmanager: up("alertmanager"),
                 blackbox: up("blackbox"),
@@ -174,7 +176,7 @@ pub fn build(tick: &Tick, memory: &mut Memory, alerts: Vec<Alert>) -> Snapshot {
         .collect();
     Snapshot {
         schema: SCHEMA,
-        served_by: registry.machine.clone(),
+        served_by: from.clone(),
         nodes,
         pulse: Pulse {
             at: Ms(answers.at().unwrap_or(now)),

@@ -70,6 +70,7 @@ impl Ticks {
         self.answers.expire(self.now);
         let tick = Tick {
             registry: &self.recorded.registry,
+            node: &self.recorded.registry.machine,
             now: self.now,
             answers: &self.answers,
             history: &self.history,
